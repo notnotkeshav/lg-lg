@@ -645,8 +645,8 @@ def check_advance_payment_reminders():
         if days_due in [1, 20, 25, 30, 60]:
             send_advance_reminder(doc.name, doc.owner, days_due, first_due_row.payment_date)
 
-        # Discontinuation check
-        if days_due >= 60:
+        # Discontinuation check: only for expired contracts whose last billing date is 60+ days old
+        if should_discontinue_contract(doc):
             mark_or_notify_discontinuation(doc)
 
 
@@ -796,8 +796,7 @@ def accept_contract(docname, dealer_id):
 			)
 			return
 
-		# Update contract status
-		doc.custom_contract_status = "Accepted"
+		# Only the dealer row records the acceptance; the contract status is left unchanged
 		doc.save(ignore_permissions=True)
 		frappe.db.commit()
 
@@ -925,7 +924,7 @@ def reject_contract(docname, dealer_id):
 			)
 			return
 
-		doc.custom_contract_status = "Rejected"
+		# Only the dealer row records the rejection; the contract status is left unchanged
 		doc.save(ignore_permissions=True)
 		frappe.db.commit()
 
@@ -982,9 +981,28 @@ def check_billing_schedule_and_notify():
 					send_overdue_email(doc, row, days_passed)
 					row.db_set("is_discountinue", 1)
 
-				if days_passed >= 60:
-					print(f"⚠️ Marking Contract {doc.name} as Discontinue (60+ days)")
-					mark_contract_discontinue(doc)
+		if should_discontinue_contract(doc):
+			print(f"⚠️ Marking Contract {doc.name} as Discontinue (expired, last billing date 60+ days ago)")
+			mark_contract_discontinue(doc)
+
+
+def should_discontinue_contract(doc):
+	"""A contract is discontinued only when it has expired AND the billing_date
+	of the last billing schedule row is 60 or more days in the past."""
+	current_date = getdate(today())
+
+	is_expired = doc.custom_contract_status == "Expired" or (
+		doc.expiry_date and getdate(doc.expiry_date) < current_date
+	)
+	if not is_expired:
+		return False
+
+	rows_with_date = [row for row in doc.billing_schedule if row.billing_date]
+	if not rows_with_date:
+		return False
+
+	last_billing_date = getdate(rows_with_date[-1].billing_date)
+	return date_diff(current_date, last_billing_date) >= 60
 
 
 def send_overdue_email(contract_doc, row, days_passed):
@@ -1021,10 +1039,8 @@ def mark_contract_discontinue(contract_doc):
 			"custom_contract_status": "Discontinue",
 			"discontinue_date": today()   # jis din discontinue ho us din ki date
 		})
-		print(f"⚠️ Contract {contract_doc.name} marked as Discontinue on {today()}")
 		frappe.logger().info(f"⚠️ Contract {contract_doc.name} marked as Discontinue on {today()}")
 	except Exception:
-		print(f"❌ Error while marking Contract {contract_doc.name} as Discontinue")
 		frappe.log_error(frappe.get_traceback(), "Contract Discontinue Error")
 
 
@@ -1311,7 +1327,7 @@ def set_status_expired():
 		filters=[
 			["expiry_date", "is", "set"],
 			["expiry_date", "<", current_date],
-			["custom_contract_status", "not in", ["Expired", "Discontinue"]],
+			["custom_contract_status", "not in", ["Expired"]],
 		],
 		fields=["name","custom_contract_status"]
 	)
