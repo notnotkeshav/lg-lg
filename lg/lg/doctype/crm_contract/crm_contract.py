@@ -1770,6 +1770,23 @@ AMC_BILLING_OPTIONAL = {"bill_to_code", "nerp_code", "ext_type", "wty_end", "bra
 AMC_BILLING_IGNORED_CUSTOMERS = ("aditya birla", "reliance retail")
 
 
+def _amc_name_key(value):
+	"""Customer name without case, spacing, punctuation, '&' / 'and' (the sheet drops '&')."""
+	return re.sub(r"[\W_]+|\band\b", "", _billing_cell_text(value).lower())
+
+
+def _amc_invoice_holders():
+	"""Invoice number -> contracts that already carry it on their billing schedule."""
+	holders = {}
+	for parent, invoice_id in frappe.db.sql(
+		"""select c.name, s.invoice_id from `tabContract Billing Schedule` s
+		join `tabCRM Contract` c on c.name = s.parent and s.parenttype = 'CRM Contract'
+		where c.docstatus < 2 and ifnull(s.invoice_id, '') != ''"""
+	):
+		holders.setdefault(invoice_id.strip().lower(), set()).add(parent)
+	return holders
+
+
 def _amc_cell_date(value):
 	# .xlsb (and un-formatted .xlsx) dates arrive as Excel serial numbers
 	if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -1818,7 +1835,12 @@ def _amc_read_rows(path):
 
 	wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
 	ws = wb["Working"] if "Working" in wb.sheetnames else wb.active
-	return [list(row) for row in ws.iter_rows(values_only=True)]
+	rows = [list(row) for row in ws.iter_rows(values_only=True)]
+	# same as .xlsb: the NERP Bill to code lives on the "Working file" sheet (its name may carry a trailing space)
+	other = next((n for n in wb.sheetnames if n != ws.title and n.strip().lower() == "working file"), None)
+	if other and rows:
+		return _amc_add_nerp(rows, [list(row) for row in wb[other].iter_rows(values_only=True)])
+	return rows
 
 
 def _amc_frequency(ext_type):
@@ -1940,12 +1962,15 @@ def upload_amc_billing(file_url, dry_run=0):
 	)
 	norm = lambda v: re.sub(r"\s+", " ", _billing_cell_text(v)).strip().lower()
 	# the sheet cuts Customer Name at 40 characters: a cut name matches the start of the full one
-	same_name = lambda sheet, full: sheet == full or (len(sheet) >= 40 and full.startswith(sheet))
+	def same_name(sheet, full):
+		a, b = _amc_name_key(sheet), _amc_name_key(full)
+		return bool(a) and (a == b or (len(norm(sheet)) >= 40 and b.startswith(a)))
+
 	by_code, by_name = {}, {}
 	for c in contracts:
 		if not (c.start_date and c.expiry_date):
 			continue
-		by_name.setdefault(norm(c.customer_name), []).append(c)
+		by_name.setdefault(_amc_name_key(c.customer_name), []).append(c)
 		if c.bill_ship_code:
 			by_code.setdefault(norm(c.bill_ship_code), []).append(c)
 
@@ -1969,7 +1994,7 @@ def upload_amc_billing(file_url, dry_run=0):
 				carried[f] = last_fill[f]
 		last_fill = {f: _billing_cell_text(cell(f)) for f in ("customer_name", "bill_to_code", "nerp_code", "branch")}
 		last_fill["customer_name"] = customer or last_fill["customer_name"]
-		if any(name in norm(customer) for name in AMC_BILLING_IGNORED_CUSTOMERS):
+		if any(_amc_name_key(name) in _amc_name_key(customer) for name in AMC_BILLING_IGNORED_CUSTOMERS):
 			ignored += 1  # billed outside this sheet: neither updated nor reported as skipped
 			continue
 		try:
@@ -2002,7 +2027,7 @@ def upload_amc_billing(file_url, dry_run=0):
 			# old code (= Customer Bill To Code) is found too and noted on the contract
 			codes = [c for c in dict.fromkeys([nerp, code]) if c]
 			pool = list({c.name: c for k in codes for c in by_code.get(k, [])}.values())
-			named = [c for n, cs in by_name.items() if same_name(norm(customer), n) for c in cs]
+			named = [c for cs in by_name.values() if same_name(customer, cs[0].customer_name) for c in cs]
 			# a contract without a bill-to code can only be matched on the customer name
 			candidates = {c.name: c for c in pool + [c for c in named if not c.bill_ship_code or not codes]}.values()
 			# every contract sharing the sheet's code or customer name, used to say which fields differ
@@ -2014,7 +2039,7 @@ def upload_amc_billing(file_url, dry_run=0):
 				if codes and c.bill_ship_code and norm(c.bill_ship_code) not in codes:
 					diff.append(_("Bill To Code (Excel NERP {0} / Customer {1} / contract {2})").format(
 						_billing_cell_text(cell("nerp_code")) or "-", _billing_cell_text(cell("bill_to_code")) or "-", c.bill_ship_code))
-				if not same_name(norm(customer), norm(c.customer_name)):
+				if not same_name(customer, c.customer_name):
 					diff.append(_("Customer Name (Excel {0} / contract {1})").format(customer, c.customer_name))
 				if branch and norm(c.branch) != branch:
 					diff.append(_("Branch (Excel {0} / contract {1})").format(_billing_cell_text(cell("branch")), c.branch or "-"))
@@ -2134,8 +2159,21 @@ def upload_amc_billing(file_url, dry_run=0):
 		assigned.setdefault(c.name, []).append((line, term, same))
 
 	updated = []
+	holders = _amc_invoice_holders()
 	for name, items in assigned.items():
 		try:
+			# one invoice belongs to one contract: never write it onto a second one
+			allowed = []
+			for item in items:
+				others = holders.get(item[1]["invoice_no"].lower(), set()) - {name}
+				if others:
+					errors.append(_("\n\nRow {0}: invoice {1} is already recorded on contract {2}, not written to {3}").format(
+						item[0], item[1]["invoice_no"], ", ".join(sorted(others)), name))
+				else:
+					allowed.append(item)
+			items = allowed
+			if not items:
+				continue
 			doc = frappe.get_doc("CRM Contract", name)
 			# a Payment Term that no longer exists makes the save fail ("Could not find Payment Term")
 			if doc.payment_term and not frappe.db.exists("Pay Term", doc.payment_term):
@@ -2212,6 +2250,8 @@ def upload_amc_billing(file_url, dry_run=0):
 				if any(item[1]["old_code"] for item in items):
 					old, new = next(item[1]["codes"] for item in items if item[1]["old_code"])
 					doc.add_comment("Info", _("Bill To Code {0} on this contract is the old code (same as Customer Bill To Code); NERP Bill To Code is {1}.").format(old, new))
+			for item in items:
+				holders.setdefault(item[1]["invoice_no"].lower(), set()).add(name)
 			updated.append("{0} ({1}, {2}, {3} term(s))".format(name, billing_terms, frequency, filled))
 		except Exception as e:
 			errors.append(_("Rows {2}: contract {0}: {1}").format(name, str(e), ", ".join(str(i[0]) for i in items)))
@@ -2224,6 +2264,7 @@ def upload_amc_billing(file_url, dry_run=0):
 
 # (match text, Error Log title, what is missing / why the row was not updated)
 AMC_BILLING_SKIP_REASONS = (
+	("is already recorded on contract", "Invoice On Another Contract", "the invoice is already on a different contract's billing schedule, check which one is correct"),
 	("left untouched", "Same Period - One Updated", "several contracts share the same Start / Expiry Date and fit the row: one was updated (named in the row), the others were not touched, check them"),
 	("not matched with any contract", "No Contract Matched", "the contracts with this Bill To Code / customer name differ from the sheet in the fields listed (Bill To Code, Customer Name, Branch, or WTY Start Date outside the contract period)"),
 	("no contract found", "No Contract Found", "neither the Bill To Code nor the customer name exists on any saved CRM Contract"),
@@ -2258,8 +2299,10 @@ def _amc_log_upload(file_url, updated, skipped, failed, ignored=0):
 	for line in skipped:
 		groups.setdefault(_amc_skip_reason(line), []).append(line.strip())
 	for (title, why), lines in sorted(groups.items(), key=lambda g: -len(g[1])):
-		frappe.log_error(title="Upload AMC Billing - {0} ({1})".format(title, len(lines)),
-			message="{0}Not updated because: {1}\nRows: {2}\n\n{3}".format(head, why, len(lines), "\n".join(lines)))
+		# one entry can cover several sheet rows ("Rows 3, 4: ...")
+		count = sum(len(m.group(1).split(",")) if (m := re.match(r"Rows ([\d, ]+):", line)) else 1 for line in lines)
+		frappe.log_error(title="Upload AMC Billing - {0} ({1})".format(title, count),
+			message="{0}Not updated because: {1}\nRows: {2}\n\n{3}".format(head, why, count, "\n".join(lines)))
 	if failed:
 		frappe.log_error(title="Upload AMC Billing - Failed ({0})".format(len(failed)),
 			message="{0}Failed: {1}\n\n{2}".format(head, len(failed), "\n".join(failed)))
