@@ -7,6 +7,8 @@ from frappe.utils import getdate, now_datetime, add_months, date_diff,today,add_
 import json
 import re
 import datetime
+import io
+import zipfile
 from frappe import _
 from frappe.desk.form.assign_to import add as assign
 from frappe.model.mapper import get_mapped_doc
@@ -1794,53 +1796,42 @@ def _amc_cell_date(value):
 	return _billing_cell_date(value)
 
 
-def _amc_add_nerp(rows, other):
-	"""Append the 'NERP Bill to code' column of the other sheet to rows, matched on Invoice No."""
-	head = [_billing_header_key(h) for h in rows[0]]
-	head2 = [_billing_header_key(h) for h in (other[0] if other else [])]
-	if "nerp_bill_to_code" in head or "nerp_bill_to_code" not in head2 or "invoice_no" not in head or "invoice_no" not in head2:
-		return rows
-	i2, n2 = head2.index("invoice_no"), head2.index("nerp_bill_to_code")
-	by_invoice = {}
-	for r in other[1:]:
-		if len(r) > max(i2, n2) and r[i2] not in (None, "") and r[n2] not in (None, ""):
-			by_invoice[_billing_cell_text(r[i2])] = r[n2]
-	i1 = head.index("invoice_no")
-	width = max(len(r) for r in rows)
-	out = [[*r, *[None] * (width - len(r))] for r in rows]
-	out[0].append("NERP Bill to code")
-	for r in out[1:]:
-		r.append(by_invoice.get(_billing_cell_text(r[i1])))
-	return out
+def _amc_first_visible_xlsb_sheet(path):
+	"""Name of the first sheet that is not hidden. pyxlsb lists the sheets without their state,
+	so it is read from the workbook's sheet records (state, id, relation id, name)."""
+	from pyxlsb import biff12
+	from pyxlsb.reader import BIFF12Reader
+
+	with zipfile.ZipFile(path) as z:
+		reader = BIFF12Reader(fp=io.BytesIO(z.read("xl/workbook.bin")))
+	while (record := reader.read_id()) is not None and record != biff12.SHEETS_END:
+		data = reader._fp.read(reader.read_len())
+		if record != biff12.SHEET or int.from_bytes(data[:4], "little"):
+			continue  # not a sheet, or hidden / very hidden
+		pos = 12 + 2 * int.from_bytes(data[8:12], "little")  # skip the relation id
+		length = int.from_bytes(data[pos : pos + 4], "little")
+		return data[pos + 4 : pos + 4 + 2 * length].decode("utf-16-le")
+	frappe.throw(_("The Excel file has no visible sheet"))
 
 
 def _amc_read_rows(path):
-	"""Yield the header-keyed rows of the first usable sheet ('Working' when present)."""
+	"""Rows (header first) of the first visible sheet; hidden sheets are never read."""
 	if path.lower().endswith(".xlsb"):
 		try:
 			from pyxlsb import open_workbook
 		except ImportError:
 			frappe.throw(_("Reading .xlsb needs the pyxlsb package (bench pip install pyxlsb), or upload the sheet as .xlsx"))
+		sheet = _amc_first_visible_xlsb_sheet(path)
 		with open_workbook(path) as wb:
-			sheet = "Working" if "Working" in wb.sheets else wb.sheets[0]
 			with wb.get_sheet(sheet) as ws:
-				rows = [[c.v for c in row] for row in ws.rows()]
-			# the NERP Bill to code lives on the "Working file" sheet: pick it up by Invoice No
-			other = next((n for n in wb.sheets if n != sheet and n.strip().lower() == "working file"), None)
-			if other and rows:
-				with wb.get_sheet(other) as ws:
-					return _amc_add_nerp(rows, [[c.v for c in row] for row in ws.rows()])
-			return rows
+				return [[c.v for c in row] for row in ws.rows()]
 	import openpyxl
 
 	wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-	ws = wb["Working"] if "Working" in wb.sheetnames else wb.active
-	rows = [list(row) for row in ws.iter_rows(values_only=True)]
-	# same as .xlsb: the NERP Bill to code lives on the "Working file" sheet (its name may carry a trailing space)
-	other = next((n for n in wb.sheetnames if n != ws.title and n.strip().lower() == "working file"), None)
-	if other and rows:
-		return _amc_add_nerp(rows, [list(row) for row in wb[other].iter_rows(values_only=True)])
-	return rows
+	ws = next((ws for ws in wb.worksheets if ws.sheet_state == "visible"), None)
+	if not ws:
+		frappe.throw(_("The Excel file has no visible sheet"))
+	return [list(row) for row in ws.iter_rows(values_only=True)]
 
 
 def _amc_frequency(ext_type):
