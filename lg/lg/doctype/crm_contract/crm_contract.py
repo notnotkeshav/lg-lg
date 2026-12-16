@@ -645,9 +645,7 @@ def check_advance_payment_reminders():
         if days_due in [1, 20, 25, 30, 60]:
             send_advance_reminder(doc.name, doc.owner, days_due, first_due_row.payment_date)
 
-        # Discontinuation check: only for expired contracts whose last billing date is 60+ days old
-        if should_discontinue_contract(doc):
-            mark_or_notify_discontinuation(doc)
+        # Discontinuation is handled by mark_discontinued_contracts() (check_billing_schedule_and_notify)
 
 
 
@@ -975,34 +973,55 @@ def check_billing_schedule_and_notify():
 				days_passed = date_diff(today(), getdate(row.billing_date))
 				print(f"➡️ Row Billing Date: {row.billing_date}, Days Passed: {days_passed}, is_discountinue: {row.is_discountinue}")
 
-				# 30-day mail, 60+ discontinue
+				# 30-day overdue reminder mail
 				if days_passed == 30 and row.is_discountinue == 0:
 					print(f"📧 Sending 30-day reminder mail for Contract {doc.name}")
 					send_overdue_email(doc, row, days_passed)
 					row.db_set("is_discountinue", 1)
 
-		if should_discontinue_contract(doc):
-			print(f"⚠️ Marking Contract {doc.name} as Discontinue (expired, last billing date 60+ days ago)")
-			mark_contract_discontinue(doc)
+	mark_discontinued_contracts()
 
 
-def should_discontinue_contract(doc):
-	"""A contract is discontinued only when it has expired AND the billing_date
-	of the last billing schedule row is 60 or more days in the past."""
-	current_date = getdate(today())
+# A contract is discontinued this many months after its expiry date, unless it was renewed
+DISCONTINUE_AFTER_MONTHS = 6
+NOT_DISCONTINUABLE_STATUSES = ["Discontinue", "Rejected"]
 
-	is_expired = doc.custom_contract_status == "Expired" or (
-		doc.expiry_date and getdate(doc.expiry_date) < current_date
+
+def get_contracts_to_discontinue():
+	"""Contracts whose expiry date passed DISCONTINUE_AFTER_MONTHS or more ago and that have
+	no renewal: no linked new opportunity (CRM Deal with from_contract = contract, not Lost),
+	no new contract made from such an opportunity, and no AMC Term renewing it."""
+	cutoff = add_months(getdate(today()), -DISCONTINUE_AFTER_MONTHS)
+	return frappe.db.sql_list(
+		"""
+		SELECT c.name
+		FROM `tabCRM Contract` c
+		WHERE c.docstatus < 2
+			AND c.expiry_date IS NOT NULL
+			AND c.expiry_date <= %(cutoff)s
+			AND IFNULL(c.custom_contract_status, '') NOT IN %(skip)s
+			AND NOT EXISTS (
+				SELECT 1 FROM `tabCRM Deal` d
+				WHERE d.from_contract = c.name AND IFNULL(d.status, '') != 'Lost'
+			)
+			AND NOT EXISTS (
+				SELECT 1 FROM `tabCRM Contract` n
+				JOIN `tabCRM Deal` d ON d.name = n.from_deal
+				WHERE d.from_contract = c.name AND n.name != c.name AND n.docstatus < 2
+			)
+			AND NOT EXISTS (
+				SELECT 1 FROM `tabAMC Term` t WHERE t.reference_contract = c.name
+			)
+		""",
+		{"cutoff": cutoff, "skip": NOT_DISCONTINUABLE_STATUSES},
 	)
-	if not is_expired:
-		return False
 
-	rows_with_date = [row for row in doc.billing_schedule if row.billing_date]
-	if not rows_with_date:
-		return False
 
-	last_billing_date = getdate(rows_with_date[-1].billing_date)
-	return date_diff(current_date, last_billing_date) >= 60
+def mark_discontinued_contracts():
+	for name in get_contracts_to_discontinue():
+		print(f"⚠️ Marking Contract {name} as Discontinue (expired {DISCONTINUE_AFTER_MONTHS}+ months ago, not renewed)")
+		mark_contract_discontinue(frappe.get_doc("CRM Contract", name))
+	frappe.db.commit()
 
 
 def send_overdue_email(contract_doc, row, days_passed):
@@ -1327,7 +1346,8 @@ def set_status_expired():
 		filters=[
 			["expiry_date", "is", "set"],
 			["expiry_date", "<", current_date],
-			["custom_contract_status", "not in", ["Expired"]],
+			# Discontinue / Rejected are final - don't flip them back to Expired
+			["custom_contract_status", "not in", ["Expired"] + NOT_DISCONTINUABLE_STATUSES],
 		],
 		fields=["name","custom_contract_status"]
 	)

@@ -207,7 +207,7 @@
   },
   {
    "fieldname": "discontinue_date",
-   "fieldtype": "Data",
+   "fieldtype": "Date",
    "label": "Discontinue Date"
   },
   {
@@ -581,7 +581,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-02 12:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Lg",
  "name": "CRM Contract",

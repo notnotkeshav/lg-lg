@@ -815,9 +815,7 @@ def check_advance_payment_reminders():
                 doc.name, doc.owner, days_due, first_due_row.payment_date
             )
 
-        # Discontinuation check
-        if days_due >= 60:
-            mark_or_notify_discontinuation(doc)
+        # Contract discontinuation is handled by crm_contract.mark_discontinued_contracts()
 
 
 from frappe import _
