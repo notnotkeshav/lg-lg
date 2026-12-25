@@ -7,6 +7,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day, getdate, nowdate
 
+from lg.lg.report.duplicate_contracts import get_duplicate_contracts
+
 BILLED = "Billed"
 NON_BILLED = "Non-Billed"
 REVENUE = "Revenue"
@@ -43,22 +45,22 @@ def as_list(value):
 
 def get_columns():
 	return [
-		{"label": _("Month / Case / Contract"), "fieldname": "label", "fieldtype": "Data", "width": 220},
+		{"label": _("Month / Type / Contract"), "fieldname": "label", "fieldtype": "Data", "width": 220},
 		{"label": _("Contract ID"), "fieldname": "contract_id", "fieldtype": "Link", "options": "CRM Contract", "width": 140},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "CRM Organization", "width": 180},
 		{"label": _("Region"), "fieldname": "region", "fieldtype": "Link", "options": "Region Master", "width": 100},
 		{"label": _("Branch"), "fieldname": "branch", "fieldtype": "Link", "options": "Region Branches", "width": 100},
 		{"label": _("Payment Frequency"), "fieldname": "payment_frequency", "fieldtype": "Data", "width": 110},
-		{"label": _("Billing Terms"), "fieldname": "billing_terms", "fieldtype": "Data", "width": 150},
+		{"label": _("Installments"), "fieldname": "billing_terms", "fieldtype": "Data", "width": 150},
 		{"label": _("Oldest Billing Date"), "fieldname": "billing_date", "fieldtype": "Date", "width": 150},
-		{"label": _("Days Overdue"), "fieldname": "days_overdue", "fieldtype": "Int", "width": 90},
-		{"label": _("Pending Terms (Delay)"), "fieldname": "pending_terms", "fieldtype": "Int", "width": 100},
-		{"label": _("Billed Value"), "fieldname": "billed_value", "fieldtype": "Currency", "width": 120},
-		{"label": _("Received"), "fieldname": "received", "fieldtype": "Currency", "width": 120},
-		{"label": _("Collected %"), "fieldname": "collected_pct", "fieldtype": "Percent", "width": 100},
-		{"label": _("Total To Collect"), "fieldname": "to_collect", "fieldtype": "Currency", "width": 150},
-		{"label": _("Active Days"), "fieldname": "active_days", "fieldtype": "Int", "width": 100},
-		{"label": _("Revenue (Pro-rata)"), "fieldname": "revenue", "fieldtype": "Currency", "width": 150},
+		{"label": _("Days Pending"), "fieldname": "days_overdue", "fieldtype": "Int", "width": 90},
+		{"label": _("Pending Bills"), "fieldname": "pending_terms", "fieldtype": "Int", "width": 100},
+		{"label": _("Billed Amount"), "fieldname": "billed_value", "fieldtype": "Currency", "width": 120},
+		{"label": _("Paid Amount"), "fieldname": "received", "fieldtype": "Currency", "width": 120},
+		{"label": _("Paid %"), "fieldname": "collected_pct", "fieldtype": "Percent", "width": 100},
+		{"label": _("Pending Amount"), "fieldname": "to_collect", "fieldtype": "Currency", "width": 150},
+		{"label": _("Days Counted"), "fieldname": "active_days", "fieldtype": "Int", "width": 100},
+		{"label": _("Revenue"), "fieldname": "revenue", "fieldtype": "Currency", "width": 150},
 	]
 
 
@@ -232,9 +234,9 @@ def add_revenue(case_rows, contract, term, window_start, window_end):
 
 def get_message():
 	return _(
-		"Pending amounts are the position at each month end. "
-		"<b>Revenue</b> is earned pro-rata by day: each billing term's amount spread over the days it covers, "
-		"so contracts starting or expiring mid-month count only their active days, billed or not."
+		"<b>Revenue</b>: the part of each contract's amount that belongs to the selected dates, counted day by day, "
+		"whether or not it is billed or paid. "
+		"<b>Pending Amount</b>: money not yet paid at the end of the period."
 	)
 
 
@@ -246,9 +248,9 @@ def get_chart(months):
 		"data": {
 			"labels": [m["label"] for m in months],
 			"datasets": [
-				{"name": _("Billed - Awaiting Payment"), "chartType": "bar", "values": [case_value(m, BILLED) for m in months]},
-				{"name": _("Due - Not Yet Billed"), "chartType": "bar", "values": [case_value(m, NON_BILLED) for m in months]},
-				{"name": _("Revenue (Pro-rata)"), "chartType": "line", "values": [flt(m["revenue"], 2) for m in months]},
+				{"name": _("Billed, Not Paid"), "chartType": "bar", "values": [case_value(m, BILLED) for m in months]},
+				{"name": _("Not Yet Billed"), "chartType": "bar", "values": [case_value(m, NON_BILLED) for m in months]},
+				{"name": _("Revenue"), "chartType": "line", "values": [flt(m["revenue"], 2) for m in months]},
 			],
 		},
 		"type": "axis-mixed",
@@ -271,12 +273,12 @@ def get_report_summary(end):
 
 	revenue = flt(end.get("range_revenue"))
 	return [
-		{"label": _("Revenue (Pro-rata)"), "value": revenue, "datatype": "Currency", "indicator": "Green"},
-		{"label": _("Total To Collect"), "value": to_collect, "datatype": "Currency", "indicator": "Red" if to_collect else "Green"},
-		{"label": _("Billed - Awaiting Payment"), "value": flt(billed["to_collect"]), "datatype": "Currency", "indicator": "Orange"},
-		{"label": _("Due - Not Yet Billed"), "value": flt(non_billed["to_collect"]), "datatype": "Currency", "indicator": "Blue"},
-		{"label": _("Collected on Billed"), "value": collected_pct(billed), "datatype": "Percent", "indicator": "Green"},
-		{"label": _("Overdue 90+ Days"), "value": end["overdue_90"], "datatype": "Currency", "indicator": "Red" if end["overdue_90"] else "Green"},
+		{"label": _("Revenue"), "value": revenue, "datatype": "Currency", "indicator": "Green"},
+		{"label": _("Pending Amount"), "value": to_collect, "datatype": "Currency", "indicator": "Red" if to_collect else "Green"},
+		{"label": _("Billed, Not Paid"), "value": flt(billed["to_collect"]), "datatype": "Currency", "indicator": "Orange"},
+		{"label": _("Not Yet Billed"), "value": flt(non_billed["to_collect"]), "datatype": "Currency", "indicator": "Blue"},
+		{"label": _("Paid % of Billed"), "value": collected_pct(billed), "datatype": "Percent", "indicator": "Green"},
+		{"label": _("Pending Over 90 Days"), "value": end["overdue_90"], "datatype": "Currency", "indicator": "Red" if end["overdue_90"] else "Green"},
 	]
 
 
@@ -311,6 +313,9 @@ def get_contracts(filters):
 		filters,
 		as_dict=True,
 	)
+
+	duplicates = get_duplicate_contracts()
+	contracts = [c for c in contracts if c.name not in duplicates]
 
 	for contract in contracts:
 		# Revenue stops at expiry, or earlier when the contract was discontinued

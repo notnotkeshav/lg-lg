@@ -1,14 +1,21 @@
 # Copyright (c) 2026, extension and contributors
 # For license information, please see license.txt
 
+from collections import defaultdict
+
 import frappe
 from frappe import _
-from frappe.utils import add_months, date_diff, flt, get_first_day, getdate, nowdate
+from frappe.utils import add_months, date_diff, flt, get_first_day, get_last_day, getdate, nowdate
+
+from lg.lg.report.duplicate_contracts import get_duplicate_contracts, get_imported_contracts
 
 DUE_THIS_MONTH = "Due This Month"
 OVERDUE = "Overdue"
 PARTIALLY_PAID = "Partially Paid"
 CATEGORIES = (OVERDUE, PARTIALLY_PAID, DUE_THIS_MONTH)
+
+PENDING_VIEW = "Pending Amount"
+BILLED_COLUMNS = ("contract_id", "customer", "region", "branch", "asm_name", "billing_term", "invoice_no", "billed_date")
 
 NOT_YET_DUE = "Not Yet Due"
 AGEING_BUCKETS = ((30, "1-30 Days"), (60, "31-60 Days"), (90, "61-90 Days"), (None, "90+ Days"))
@@ -18,11 +25,90 @@ def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	for key in ("category", "region", "branch"):
 		filters[key] = as_list(filters.get(key))
+	if filters.view != PENDING_VIEW:
+		return get_billed_report(filters)
+
 	data = get_data(filters)
 	if not data:
 		return get_columns(), []
 
 	return get_columns(), data, get_message(), get_chart(data, filters.chart_by), get_report_summary(data)
+
+
+def get_billed_report(filters):
+	"""Gross revenue: the amount billed, before tax, between two dates."""
+	data = get_billed_data(filters)
+	columns = [c for c in get_columns() if c["fieldname"] in BILLED_COLUMNS]
+	columns.append({"label": _("Billed Amount (Before Tax)"), "fieldname": "billed_amount", "fieldtype": "Currency", "width": 180})
+	if not data:
+		return columns, []
+
+	totals = defaultdict(float)
+	for row in data:
+		totals[row.region or _("Not Set")] += row.billed_amount
+	regions = sorted(totals, key=totals.get, reverse=True)
+	chart = {
+		"data": {"labels": regions, "datasets": [{"name": _("Billed Amount"), "values": [flt(totals[r], 2) for r in regions]}]},
+		"type": "bar",
+		"fieldtype": "Currency",
+		"height": 280,
+	}
+	summary = [
+		{"label": _("Gross Revenue (Before Tax)"), "value": sum(totals.values()), "datatype": "Currency", "indicator": "Green"},
+		{"label": _("Invoices"), "value": len({r.invoice_no for r in data if r.invoice_no}), "datatype": "Int", "indicator": "Blue"},
+		{"label": _("Contracts"), "value": len({r.contract_id for r in data}), "datatype": "Int", "indicator": "Grey"},
+	]
+	return columns, data, _("Amount billed between the selected dates, before tax, whether or not it has been paid."), chart, summary
+
+
+def get_billed_data(filters):
+	today = getdate(nowdate())
+	filters.from_date = getdate(filters.from_date or get_first_day(today))
+	filters.to_date = getdate(filters.to_date or get_last_day(today))
+
+	conditions = [
+		"b.billed_date BETWEEN %(from_date)s AND %(to_date)s",
+		"c.docstatus < 2",
+		"IFNULL(c.custom_contract_status, '') NOT IN ('Junked', 'Rejected')",
+	]
+	for key, column in (("contract", "c.name"), ("customer", "c.customer"), ("project", "c.project")):
+		if filters.get(key):
+			conditions.append(f"{column} = %({key})s")
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT c.name AS contract_id, c.customer, c.region, c.branch, c.asm_name,
+			b.billing_term, b.billed_date, b.invoice_id AS invoice_no, b.amount AS billed_amount
+		FROM `tabContract Billing Schedule` b
+		JOIN `tabCRM Contract` c ON c.name = b.parent AND b.parenttype = 'CRM Contract'
+		WHERE {" AND ".join(conditions)}
+		ORDER BY b.billed_date, c.name
+		""",
+		filters,
+		as_dict=True,
+	)
+	duplicates = get_duplicate_contracts()
+	rows = [r for r in rows if r.contract_id not in duplicates]
+
+	# An invoice the Excel import put on its own contract is not counted again on an older contract
+	imported = get_imported_contracts()
+	imported_invoices = {
+		invoice.strip().upper()
+		for contract, invoice in frappe.db.sql(
+			"""SELECT parent, invoice_id FROM `tabContract Billing Schedule`
+			WHERE parenttype = 'CRM Contract' AND IFNULL(invoice_id, '') != ''"""
+		)
+		if contract in imported
+	}
+	rows = [
+		r for r in rows
+		if r.contract_id in imported or (r.invoice_no or "").strip().upper() not in imported_invoices
+	]
+	# region / branch are applied last so that they never change which copy of an invoice counts
+	for key in ("region", "branch"):
+		if filters.get(key):
+			rows = [r for r in rows if r[key] in filters[key]]
+	return rows
 
 
 def as_list(value):
@@ -47,13 +133,13 @@ def get_columns():
 		{"label": _("Billing Status"), "fieldname": "billing_status", "fieldtype": "Data", "width": 110},
 		{"label": _("Invoice No"), "fieldname": "invoice_no", "fieldtype": "Data", "width": 120},
 		{"label": _("Billed Date"), "fieldname": "billed_date", "fieldtype": "Date", "width": 100},
-		{"label": _("Portion %"), "fieldname": "portion", "fieldtype": "Percent", "width": 80, "disable_total": 1},
+		{"label": _("Share %"), "fieldname": "portion", "fieldtype": "Percent", "width": 80, "disable_total": 1},
 		{"label": _("Due Date"), "fieldname": "due_date", "fieldtype": "Date", "width": 100},
-		{"label": _("Due Amount"), "fieldname": "portion_amount", "fieldtype": "Currency", "width": 120},
-		{"label": _("Received Amount"), "fieldname": "amount_received", "fieldtype": "Currency", "width": 120},
-		{"label": _("Outstanding"), "fieldname": "outstanding", "fieldtype": "Currency", "width": 120},
+		{"label": _("Amount Due"), "fieldname": "portion_amount", "fieldtype": "Currency", "width": 120},
+		{"label": _("Paid Amount"), "fieldname": "amount_received", "fieldtype": "Currency", "width": 120},
+		{"label": _("Pending Amount"), "fieldname": "outstanding", "fieldtype": "Currency", "width": 120},
 		{"label": _("Days Overdue"), "fieldname": "days_overdue", "fieldtype": "Int", "width": 90, "disable_total": 1},
-		{"label": _("Ageing"), "fieldname": "ageing", "fieldtype": "Data", "width": 100},
+		{"label": _("Overdue Period"), "fieldname": "ageing", "fieldtype": "Data", "width": 100},
 		{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 120},
 	]
 
@@ -113,8 +199,11 @@ def get_data(filters):
 	set_uninvoiced_portions(rows)
 	apply_schedule_receipts(rows)
 
+	duplicates = get_duplicate_contracts()
 	data = []
 	for row in rows:
+		if row.contract_id in duplicates:
+			continue
 		if row.billing_status == "Paid" and not flt(row.received_amount):
 			continue
 		row.portion_amount = flt(row.portion_amount)
@@ -183,10 +272,10 @@ def get_ageing_bucket(days_overdue):
 
 def get_message():
 	return _(
-		"Outstanding invoice portions as on the selected date; billed rows without an Invoice are due on their billed date. "
-		"<b>Overdue</b>: due date passed, nothing received &middot; "
-		"<b>Partially Paid</b>: some amount received, balance pending &middot; "
-		"<b>Due This Month</b>: falls due later this month."
+		"Billed amounts not yet paid, as on the selected date. "
+		"<b>Overdue</b>: due date has passed and nothing is paid &middot; "
+		"<b>Partially Paid</b>: part is paid, the rest is pending &middot; "
+		"<b>Due This Month</b>: due later this month."
 	)
 
 
@@ -196,7 +285,7 @@ TOP_N = 10
 
 def get_chart(data, chart_by=None):
 	"""Outstanding amount by the chosen dimension, stacked by category (or a category donut)."""
-	chart_by = chart_by or "Ageing"
+	chart_by = chart_by or "Overdue Period"
 	if chart_by == "Category":
 		totals = dict.fromkeys(CATEGORIES, 0.0)
 		for row in data:
@@ -204,7 +293,7 @@ def get_chart(data, chart_by=None):
 		return {
 			"data": {
 				"labels": [_(category) for category in CATEGORIES],
-				"datasets": [{"name": _("Outstanding"), "values": [flt(totals[c], 2) for c in CATEGORIES]}],
+				"datasets": [{"name": _("Pending Amount"), "values": [flt(totals[c], 2) for c in CATEGORIES]}],
 			},
 			"type": "donut",
 			"fieldtype": "Currency",
@@ -213,7 +302,7 @@ def get_chart(data, chart_by=None):
 		}
 
 	get_key = {
-		"Ageing": lambda row: row.ageing,
+		"Overdue Period": lambda row: row.ageing,
 		"Customer": lambda row: row.customer,
 		"Region": lambda row: row.region,
 		"Branch": lambda row: row.branch,
@@ -225,7 +314,7 @@ def get_chart(data, chart_by=None):
 		key = get_key(row) or _("Not Set")
 		totals.setdefault(key, dict.fromkeys(CATEGORIES, 0.0))[row.category] += row.outstanding
 
-	if chart_by == "Ageing":
+	if chart_by == "Overdue Period":
 		keys = [label for label in [NOT_YET_DUE] + [label for _limit, label in AGEING_BUCKETS] if label in totals]
 		labels = [_(key) for key in keys]
 	elif chart_by == "Due Month":
@@ -271,11 +360,11 @@ def get_report_summary(data):
 	contracts = len({row.contract_id for row in data})
 
 	return [
-		{"label": _("Total Outstanding"), "value": total_outstanding, "datatype": "Currency", "indicator": "Red" if total_outstanding else "Green"},
+		{"label": _("Total Pending Amount"), "value": total_outstanding, "datatype": "Currency", "indicator": "Red" if total_outstanding else "Green"},
 		{"label": _("Overdue"), "value": outstanding[OVERDUE], "datatype": "Currency", "indicator": "Red"},
-		{"label": _("Partially Paid - Balance"), "value": outstanding[PARTIALLY_PAID], "datatype": "Currency", "indicator": "Orange"},
+		{"label": _("Part Paid, Still Pending"), "value": outstanding[PARTIALLY_PAID], "datatype": "Currency", "indicator": "Orange"},
 		{"label": _("Due This Month"), "value": outstanding[DUE_THIS_MONTH], "datatype": "Currency", "indicator": "Blue"},
-		{"label": _("Overdue 90+ Days"), "value": overdue_90, "datatype": "Currency", "indicator": "Red" if overdue_90 else "Green"},
-		{"label": _("Collected on These Dues"), "value": flt(received / due * 100, 2) if due else 0, "datatype": "Percent", "indicator": "Green"},
+		{"label": _("Overdue Over 90 Days"), "value": overdue_90, "datatype": "Currency", "indicator": "Red" if overdue_90 else "Green"},
+		{"label": _("Paid %"), "value": flt(received / due * 100, 2) if due else 0, "datatype": "Percent", "indicator": "Green"},
 		{"label": _("Contracts"), "value": contracts, "datatype": "Int", "indicator": "Grey"},
 	]

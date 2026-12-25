@@ -4,24 +4,48 @@
 frappe.query_reports["Gross Revenue"] = {
 	filters: [
 		{
+			fieldname: "view",
+			label: __("Show"),
+			fieldtype: "Select",
+			options: ["Billed Amount", "Pending Amount"],
+			default: "Billed Amount",
+			reqd: 1,
+		},
+		{
+			fieldname: "from_date",
+			label: __("From Date"),
+			fieldtype: "Date",
+			default: frappe.datetime.month_start(),
+			depends_on: "eval:doc.view != 'Pending Amount'",
+		},
+		{
+			fieldname: "to_date",
+			label: __("To Date"),
+			fieldtype: "Date",
+			default: frappe.datetime.month_end(),
+			depends_on: "eval:doc.view != 'Pending Amount'",
+		},
+		{
 			fieldname: "as_on_date",
 			label: __("As On Date"),
 			fieldtype: "Date",
 			default: frappe.datetime.get_today(),
-			reqd: 1,
+			depends_on: "eval:doc.view == 'Pending Amount'",
 		},
 		{
 			fieldname: "category",
 			label: __("Category"),
 			fieldtype: "Select",
 			options: ["", "Due This Month", "Overdue", "Partially Paid"],
+			depends_on: "eval:doc.view == 'Pending Amount'",
 		},
 		{
 			fieldname: "chart_by",
 			label: __("Chart By"),
 			fieldtype: "Select",
-			options: ["Ageing", "Category", "Customer", "Region", "Branch", "Due Month"],
-			default: "Ageing",
+			options: ["Overdue Period", "Category", "Customer", "Region", "Branch", "Due Month"],
+			default: "Overdue Period",
+			depends_on: "eval:doc.view == 'Pending Amount'",
 		},
 		{
 			fieldname: "contract",

@@ -19,7 +19,7 @@ frappe.query_reports["Net Revenue"] = {
 		},
 		{
 			fieldname: "case",
-			label: __("Case"),
+			label: __("Type"),
 			fieldtype: "Select",
 			options: ["", "Billed", "Non-Billed", "Revenue"],
 		},
