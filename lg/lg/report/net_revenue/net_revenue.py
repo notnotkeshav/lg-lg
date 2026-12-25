@@ -281,7 +281,8 @@ def get_report_summary(end):
 
 
 def get_contracts(filters):
-	conditions = ["c.docstatus < 2"]
+	# Junked contracts are old copies replaced by the Excel billing import
+	conditions = ["c.docstatus < 2", "IFNULL(c.custom_contract_status, '') != 'Junked'"]
 	for key, column in (("contract", "c.name"), ("customer", "c.customer")):
 		if filters.get(key):
 			conditions.append(f"{column} = %({key})s")
@@ -348,7 +349,7 @@ def get_billing_terms(contracts):
 		"""
 		SELECT b.parent, b.billing_term, b.billing_date, b.billed_date, b.amount, b.status,
 			b.invoice_id, b.invoice_link, b.is_free, b.is_discountinue,
-			b.amount_received, b.payment_received_date
+			b.received_amount, b.payment_date
 		FROM `tabContract Billing Schedule` b
 		WHERE b.parenttype = 'CRM Contract' AND b.parent IN %(contracts)s
 			AND b.billing_date IS NOT NULL
@@ -473,12 +474,14 @@ def set_invoice_details(term, invoices):
 		]
 	elif invoice:
 		term.invoice_amount = flt(invoice.amount_invoiced) or term.invoice_amount
-	elif term.status == "Paid" and not flt(term.amount_received):
+	elif term.status == "Paid" and not flt(term.received_amount):
 		term.payments = [(term.billed_on, term.invoice_amount)]
 
-	if not term.payments and flt(term.amount_received):
-		paid_on = getdate(term.payment_received_date) if term.payment_received_date else term.billed_on
-		term.payments = [(paid_on, flt(term.amount_received))]
+	# received_amount / payment_date are what Upload Payment writes. payment_date is only a receipt date
+	# once something is received; until then it holds the scheduled payment date
+	if not term.payments and flt(term.received_amount):
+		paid_on = getdate(term.payment_date) if term.payment_date else term.billed_on
+		term.payments = [(paid_on, flt(term.received_amount))]
 
 
 def get_month_windows(from_date, to_date):
