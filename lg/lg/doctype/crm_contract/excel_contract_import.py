@@ -79,12 +79,13 @@ def _read_sheet(file_url):
 	out, problems, unbilled = [], [], []
 	last = {}
 	last_invoice_date = None
+	last_invoice_no = ""
 	for line, row in enumerate(rows[1:], start=2):
 		get = lambda f: row[index[f]] if index.get(f) is not None and index[f] < len(row) else None
 		text = lambda f: _billing_cell_text(get(f))
 		customer, invoice_no = text("customer_name"), text("invoice_no")
-		if not (customer or invoice_no):
-			continue
+		if not (customer or invoice_no or (text("total") and text("wty_start"))):
+			continue  # a really empty row
 		same_customer = not customer or _amc_name_key(customer) == _amc_name_key(last.get("customer_name"))
 		customer = customer or last.get("customer_name", "")
 		vals = {}
@@ -94,6 +95,11 @@ def _read_sheet(file_url):
 			if not vals[f] and (same_customer or f == "nerp_code") and last.get(f):
 				vals[f] = last[f]
 		last = {"customer_name": customer, **vals}
+		# a row without an Invoice No (customer name blank, or the same customer) belongs to the invoice of the row above
+		carried_invoice = False
+		if not invoice_no and same_customer and last_invoice_no and _safe_float(get("total")) > 0 and _safe_date(get("wty_start")):
+			invoice_no, carried_invoice = last_invoice_no, True
+		last_invoice_no = invoice_no
 		# Aditya Birla / Reliance Retail rows are imported too: Excel is the source of truth
 		start, end = _safe_date(get("wty_start")), _safe_date(get("wty_end"))
 		inv_date = _safe_date(get("invoice_date"))
@@ -103,7 +109,7 @@ def _read_sheet(file_url):
 			inv_date = last_invoice_date
 		total = _safe_float(get("total"))
 		rec = {
-			"line": line, "customer": customer, "branch": vals["branch"],
+			"line": line, "customer": customer, "branch": vals["branch"], "carried_invoice": carried_invoice,
 			"code": vals["nerp_code"] or vals["bill_to_code"], "invoice_no": invoice_no,
 			"invoice_date": inv_date, "start": start, "end": end, "total": total,
 			"ext_type": text("ext_type"), "category": _billing_cell_text(row[index["category"]]) if index.get("category") is not None and index["category"] < len(row) else "",
@@ -664,9 +670,9 @@ def import_contracts_from_excel(file_url, dry_run=1, limit=0, code=None):
 	junked, replacements, new_customer_contracts = set(), {}, []
 	for g in groups:
 		g["all_rows"] = list(g["rows"])
-		g["rows"] = [r for r in g["rows"] if r["invoice_no"].lower() not in imported]
+		g["rows"] = [r for r in g["rows"] if _row_key(r) not in imported]
 	report["skipped_already_imported"] = sum(1 for g in groups if not g["rows"])
-	already = [r for g in groups for r in g["all_rows"] if r["invoice_no"].lower() in imported]
+	already = [r for g in groups for r in g["all_rows"] if _row_key(r) in imported]
 	groups = [g for g in groups if g["rows"]]
 	sources = _assign_sources(groups, by_code, by_name)
 	for gi, g in enumerate(groups):
@@ -754,16 +760,21 @@ def _fix_other_matches(groups):
 					"Comment", "Billing term {0} also fits contract(s): {1}".format(r["invoice_no"], ", ".join(ids)))
 
 
+def _row_key(r):
+	"""One Excel row = invoice number + WTY start (one invoice can cover several rows)."""
+	return (r["invoice_no"].lower(), str(r["start"]))
+
+
 def _already_imported_invoices():
 	rows = frappe.db.sql(
-		"""select lower(trim(s.invoice_id)) from `tabContract Billing Schedule` s
+		"""select lower(trim(s.invoice_id)), s.excel_start_date from `tabContract Billing Schedule` s
 		join `tabComment` cm on cm.reference_doctype = 'CRM Contract' and cm.reference_name = s.parent
 			and cm.comment_type = 'Comment' and cm.content like %s
 		join `tabCRM Contract` c on c.name = s.parent
 		where ifnull(s.invoice_id, '') != '' and c.custom_contract_status != 'Junked' and c.docstatus < 2""",
 		(MARKER + "%",),
 	)
-	return {r[0] for r in rows}
+	return {(r[0], str(r[1])) for r in rows}
 
 
 def _entries(groups, already, problems, unbilled, dry_run):
@@ -780,6 +791,8 @@ def _entries(groups, already, problems, unbilled, dry_run):
 				notes.append("also fits {0}; kept in the first".format(also[r["line"]]))
 			if g.get("frequency_changed_from"):
 				notes.append("frequency {0} from billed periods, label said {1}".format(g["frequency"], g["frequency_changed_from"]))
+			if r.get("carried_invoice"):
+				notes.append("no Invoice No in the Excel: invoice number and date taken from the row above")
 			if g.get("error"):
 				notes.append(g["error"])
 			out.append(_entry(r, r.get("status") or status, r.get("contract") or g.get("name", ""), "; ".join(notes + r.get("notes", []))))
@@ -846,20 +859,20 @@ def audit_import(file_url):
 		frappe.throw(_("Only Administrator can audit the Excel import"), frappe.PermissionError)
 	rows, problems, unbilled = _read_sheet(file_url)
 	holders = {}
-	for invoice, parent in frappe.db.sql(
-		"""select lower(trim(s.invoice_id)), s.parent from `tabContract Billing Schedule` s
+	for invoice, start, parent in frappe.db.sql(
+		"""select lower(trim(s.invoice_id)), s.excel_start_date, s.parent from `tabContract Billing Schedule` s
 		join `tabCRM Contract` c on c.name = s.parent
 		where ifnull(s.invoice_id, '') != '' and c.custom_contract_status != 'Junked' and c.docstatus < 2
 		and exists (select 1 from `tabComment` cm where cm.reference_doctype = 'CRM Contract' and cm.reference_name = s.parent
 			and cm.comment_type = 'Comment' and cm.content like %s)""",
 		(MARKER + "%",),
 	):
-		holders.setdefault(invoice, []).append(parent)
+		holders.setdefault((invoice, str(start)), []).append(parent)
 	groups = _plan(rows)
 	imported = missing = 0
 	for g in groups:
 		for r in g["rows"]:
-			found = holders.get(r["invoice_no"].lower())
+			found = holders.get(_row_key(r))
 			if found:
 				r["status"], r["contract"] = "Imported", ", ".join(sorted(set(found)))
 				imported += 1
