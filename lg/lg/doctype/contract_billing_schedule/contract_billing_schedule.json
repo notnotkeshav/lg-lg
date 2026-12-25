@@ -18,7 +18,21 @@
   "invoice_id",
   "overdue_amount",
   "section_break_iuwy",
-  "invoice_information"
+  "invoice_information",
+  "section_break_excel",
+  "std_start_date",
+  "std_end_date",
+  "std_days",
+  "column_break_excel",
+  "excel_start_date",
+  "excel_end_date",
+  "excel_days",
+  "days_variance",
+  "annualised_amount",
+  "column_break_amt",
+  "original_to_pay",
+  "amount_billed",
+  "billing_difference"
  ],
  "fields": [
   {
@@ -110,6 +124,102 @@
    "fieldname": "overdue_amount",
    "fieldtype": "Currency",
    "label": "Overdue Amount"
+  },
+  {
+   "fieldname": "section_break_excel",
+   "fieldtype": "Section Break",
+   "label": "Excel Billing Period (source of truth)"
+  },
+  {
+   "fieldname": "std_start_date",
+   "fieldtype": "Date",
+   "label": "Original Start Date",
+   "allow_on_submit": 1,
+   "description": "Standard start of this term (monthly / quarterly / semi-annual / annual)"
+  },
+  {
+   "fieldname": "std_end_date",
+   "fieldtype": "Date",
+   "label": "Original End Date",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "std_days",
+   "fieldtype": "Int",
+   "label": "Days To Bill",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "description": "Days of this calendar period, counted like Excel (end - start)"
+  },
+  {
+   "fieldname": "column_break_excel",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "excel_start_date",
+   "fieldtype": "Date",
+   "label": "Excel Start Date",
+   "allow_on_submit": 1,
+   "description": "WTY Start Date as billed"
+  },
+  {
+   "fieldname": "excel_end_date",
+   "fieldtype": "Date",
+   "label": "Excel End Date",
+   "allow_on_submit": 1,
+   "description": "WTY End Date as billed"
+  },
+  {
+   "fieldname": "excel_days",
+   "fieldtype": "Int",
+   "label": "Actual Days (Excel)",
+   "allow_on_submit": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "days_variance",
+   "fieldtype": "Int",
+   "label": "Days Variance",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "description": "Actual days billed minus days to bill; 0 when within 4 days of the standard period"
+  },
+  {
+   "fieldname": "annualised_amount",
+   "fieldtype": "Currency",
+   "label": "Annualised Amount",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "description": "Excel amount / actual days x 365"
+  },
+  {
+   "fieldname": "column_break_amt",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "original_to_pay",
+   "fieldtype": "Currency",
+   "label": "Original To Pay",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "description": "Contract amount / number of terms in the year"
+  },
+  {
+   "fieldname": "amount_billed",
+   "fieldtype": "Currency",
+   "label": "Actually Billed",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "description": "Amount of the Excel invoice"
+  },
+  {
+   "fieldname": "billing_difference",
+   "fieldtype": "Currency",
+   "label": "Billed - To Pay",
+   "allow_on_submit": 1,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,

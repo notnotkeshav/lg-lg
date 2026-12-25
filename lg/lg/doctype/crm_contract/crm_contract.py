@@ -955,7 +955,7 @@ def check_billing_schedule_and_notify():
 	print("🔍 Running Billing Schedule Check...")
 	contracts = frappe.get_all(
 		"CRM Contract",
-		filters={"custom_contract_status": ["!=", "Discontinue"]},
+		filters={"custom_contract_status": ["not in", ["Discontinue", "Junked"]]},
 		fields=["name", "owner"]
 	)
 
@@ -986,7 +986,7 @@ def check_billing_schedule_and_notify():
 
 # A contract is discontinued this many months after its expiry date, unless it was renewed
 DISCONTINUE_AFTER_MONTHS = 6
-NOT_DISCONTINUABLE_STATUSES = ["Discontinue", "Rejected"]
+NOT_DISCONTINUABLE_STATUSES = ["Discontinue", "Rejected", "Junked"]
 
 
 def get_contracts_to_discontinue():
@@ -1088,7 +1088,7 @@ def get_branch_head_reminders(as_on=None):
 		WHERE b.status = 'Pending'
 			AND b.billing_date >= %(month_start)s AND b.billing_date < %(next_month_start)s
 			AND c.docstatus < 2
-			AND IFNULL(c.custom_contract_status, '') NOT IN ('Discontinue', 'Rejected')
+			AND IFNULL(c.custom_contract_status, '') NOT IN ('Discontinue', 'Rejected', 'Junked')
 		ORDER BY b.billing_date, c.name
 		""",
 		values,

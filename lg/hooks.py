@@ -146,6 +146,11 @@ override_doctype_class = {
 # ---------------
 # Hook on document methods and events
 
+doc_events = {
+	# the ASM of a contract is the branch head: a new head moves the branch's contracts to them
+	"Region Branches": {"on_update": "lg.api.branch_asm.sync_contract_asm"},
+}
+
 # doc_events = {
 # 	"*": {
 # 		"on_update": "method",

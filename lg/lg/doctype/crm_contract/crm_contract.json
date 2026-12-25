@@ -290,7 +290,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Contract Status",
-   "options": "Active\nExpired\nDiscontinue",
+   "options": "Active\nExpired\nDiscontinue\nJunked",
    "translatable": 1
   },
   {
@@ -498,12 +498,14 @@
    "fieldtype": "Link",
    "label": "User",
    "options": "User",
-   "reqd": 1
+   "reqd": 1,
+   "fetch_from": "branch.branch_head",
+   "read_only": 1,
+   "description": "ASM: always the branch head of the Branch, from the Region Branches master"
   },
   {
    "allow_on_submit": 1,
    "fetch_from": "user.full_name",
-   "fetch_if_empty": 1,
    "fieldname": "asm_name",
    "fieldtype": "Data",
    "in_list_view": 1,

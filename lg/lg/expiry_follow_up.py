@@ -34,7 +34,7 @@ ENGAGED_DEAL_STATUSES = ["Proposal/Quotation", "Negotiation", "Spec-In", "Ready 
 NOT_LOSABLE_DEAL_STATUSES = ENGAGED_DEAL_STATUSES + ["Lost", "Sales"]
 # Follow-up is over once the renewal is won or lost
 CLOSED_DEAL_STATUSES = ["Won/Award", "Lost"]
-INACTIVE_CONTRACT_STATUSES = ["Discontinue", "Rejected"]
+INACTIVE_CONTRACT_STATUSES = ["Discontinue", "Rejected", "Junked"]
 
 
 def get_notice_date(expiry_date):
