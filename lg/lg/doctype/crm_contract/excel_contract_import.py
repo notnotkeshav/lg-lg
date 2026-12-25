@@ -573,6 +573,23 @@ def send_new_customer_report(contracts=None):
 	return {"contracts": len(rows), "asms": len(by_asm), "mails": len(by_asm)}
 
 
+@frappe.whitelist()
+def start_rebuild(file_url, dry_run=1):
+	"""Called by the Upload AMC Billing button (Administrator only). A dry run is answered at once with a
+	short report; the live run goes to the long queue (thousands of contracts) and is logged in the Error Log."""
+	if frappe.session.user != "Administrator":
+		frappe.throw(_("Only Administrator can rebuild contracts from the Excel"), frappe.PermissionError)
+	if int(dry_run or 0):
+		report = import_contracts_from_excel(file_url, dry_run=1)
+		report["new_customer_list"] = report["new_customer_list"][:15]
+		return report
+	frappe.enqueue(
+		"lg.lg.doctype.crm_contract.excel_contract_import.import_contracts_from_excel",
+		queue="long", timeout=4 * 3600, file_url=file_url, dry_run=0,
+	)
+	return {"queued": 1}
+
+
 # ---- entry point --------------------------------------------------------------------------
 @frappe.whitelist()
 def import_contracts_from_excel(file_url, dry_run=1, limit=0, code=None):
