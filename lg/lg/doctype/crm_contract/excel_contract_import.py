@@ -590,6 +590,53 @@ def start_rebuild(file_url, dry_run=1):
 	return {"queued": 1}
 
 
+LAYOUT_FIELDS = ("Section Break", "Column Break", "HTML", "Tab Break")
+CHILD_KEEP_OUT = {"name", "idx", "parent", "parentfield", "parenttype", "creation", "modified", "modified_by", "owner", "docstatus", "doctype"}
+
+
+def rearrange_billing_schedule(doc):
+	"""The contract's Start / Expiry Date were changed in the CRM: reposition the billing schedule on the new
+	dates. Terms billed from the Excel (invoice, Excel period, amounts, payments) keep their data and move to the
+	standard period nearest their Excel start; pending terms are laid out again around them. Only schedules made by
+	the Excel import (rows with Original Start Date) are touched. Returns True when it rearranged."""
+	rows = list(doc.get("billing_schedule") or [])
+	months = MONTHS.get(doc.payment_frequency)
+	if not (rows and months and doc.start_date and doc.expiry_date and any(r.get("std_start_date") for r in rows)):
+		return False
+	start, end = getdate(doc.start_date), getdate(doc.expiry_date)
+	span = (end.year * 12 + end.month) - (start.year * 12 + start.month) + (1 if end.day >= start.day - 1 else 0)
+	n = max(1, round(span / months))
+	slots = [(add_months(start, k * months), add_days(add_months(start, (k + 1) * months), -1)) for k in range(n)]
+	to_pay = flt(flt(doc.amount) / n, 2)
+	fields = [df.fieldname for df in frappe.get_meta("Contract Billing Schedule").fields if df.fieldtype not in LAYOUT_FIELDS]
+	snap = lambda r: {f: r.get(f) for f in fields}
+	is_billed = lambda r: bool(r.get("invoice_id") or r.get("excel_start_date") or r.get("status") not in (None, "", "Pending"))
+	billed = [snap(r) for r in rows if is_billed(r)]
+	pending = [snap(r) for r in rows if not is_billed(r)]
+	placed = {}
+	for b in billed:
+		anchor = getdate(b.get("excel_start_date") or b.get("billed_date") or b.get("std_start_date") or b.get("billing_date") or start)
+		placed.setdefault(min(range(n), key=lambda k: abs(date_diff(anchor, slots[k][0]))), []).append(b)
+	post = doc.billing_terms == "Post"
+	out = []
+	for k, (s, e) in enumerate(slots):
+		std = date_diff(e, s)
+		for row in placed.get(k) or [pending.pop(0) if pending else {f: None for f in fields}]:
+			row.update({"std_start_date": s, "std_end_date": e, "std_days": std, "original_to_pay": to_pay, "billing_date": e if post else s})
+			if is_billed(row):
+				days = row.get("excel_days") or 0
+				row["days_variance"] = days - std if days and abs(days - std) > DAY_TOLERANCE else 0
+				row["billing_difference"] = flt(flt(row.get("amount_billed")) - to_pay, 2)
+			else:
+				row.update({"amount": to_pay, "status": "Pending", "payment_date": str(e if post else s)})
+			out.append(row)
+	doc.set("billing_schedule", [])
+	for i, row in enumerate(out, start=1):
+		row["billing_term"] = _billing_ordinal(i)
+		doc.append("billing_schedule", {k: v for k, v in row.items() if k not in CHILD_KEEP_OUT})
+	return True
+
+
 # ---- entry point --------------------------------------------------------------------------
 @frappe.whitelist()
 def import_contracts_from_excel(file_url, dry_run=1, limit=0, code=None):

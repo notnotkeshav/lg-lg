@@ -279,8 +279,18 @@ class CRMContract(Document):
 		self.validate_dates()
 		self.validate_currency()
 		self.set_status()
+		self.rearrange_billing_schedule_on_date_change()
 		# self.set_hp_in_deal_and_expiry_date()
 
+
+	def rearrange_billing_schedule_on_date_change(self):
+		"""Start / Expiry Date edited in the CRM: reposition the billing schedule of an Excel-imported contract."""
+		if self.is_new() or not (self.has_value_changed("start_date") or self.has_value_changed("expiry_date")):
+			return
+		from lg.lg.doctype.crm_contract.excel_contract_import import rearrange_billing_schedule
+
+		if rearrange_billing_schedule(self):
+			frappe.msgprint(_("Billing schedule repositioned for the new Start / Expiry Date"), alert=True)
 
 	def set_hp_in_deal_and_expiry_date(self):
 		if self.from_deal and self.expiry_date:
