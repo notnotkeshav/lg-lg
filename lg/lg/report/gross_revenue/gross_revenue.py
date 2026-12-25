@@ -63,7 +63,15 @@ def get_data(filters):
 	month_start = get_first_day(as_on)
 	next_month_start = get_first_day(add_months(as_on, 1))
 
-	conditions = ["b.status IN ('Invoice Raised', 'Partially Paid')"]
+	conditions = [
+		# A "Paid" row still has a balance when less than the billed amount was received
+		"""(b.status IN ('Invoice Raised', 'Partially Paid')
+			OR (b.status = 'Paid' AND IFNULL(b.received_amount, '') NOT IN ('', '0')))""",
+		# Junked contracts are old copies replaced by the Excel billing import
+		"IFNULL(c.custom_contract_status, '') != 'Junked'",
+		# Free / discontinued terms are only dropped when there is no invoice to collect on
+		"(i.name IS NOT NULL OR (IFNULL(b.is_free, 0) = 0 AND IFNULL(b.is_discountinue, 0) = 0))",
+	]
 	for key, column in (
 		("contract", "c.name"),
 		("customer", "c.customer"),
@@ -77,31 +85,38 @@ def get_data(filters):
 
 	# One row per invoice payment-term portion of an invoiced billing row. The billing row
 	# points at its Invoice via invoice_link; older rows only carry the invoice number.
+	# Rows billed through the Excel upload have no Invoice: they are one portion, due when billed.
 	rows = frappe.db.sql(
 		f"""
 		SELECT
 			c.name AS contract_id, c.customer, c.project, c.region, c.branch, c.asm_name,
 			b.billing_term, b.billing_date, b.amount AS billing_amount,
 			b.status AS billing_status, b.invoice_id AS invoice_no, b.billed_date,
-			i.name AS invoice,
+			b.name AS billing_row, b.received_amount,
+			i.amount_invoiced, t.name AS invoice_term,
 			t.portion, t.due_date, t.portion_amount, t.amount_received
 		FROM `tabContract Billing Schedule` b
 		JOIN `tabCRM Contract` c
 			ON c.name = b.parent AND b.parenttype = 'CRM Contract'
-		JOIN `tabInvoice` i
+		LEFT JOIN `tabInvoice` i
 			ON i.name = b.invoice_link
 			OR (IFNULL(b.invoice_link, '') = '' AND i.invoice = b.invoice_id AND i.amc_contract_id = c.name)
-		JOIN `tabInvoice Payment Term` t
+		LEFT JOIN `tabInvoice Payment Term` t
 			ON t.parent = i.name AND t.parenttype = 'Invoice'
 		WHERE {" AND ".join(conditions)}
-		ORDER BY t.due_date, c.name, b.billing_date, t.idx
+		ORDER BY COALESCE(t.due_date, b.billed_date, b.billing_date), c.name, b.billing_date, t.idx
 		""",
 		filters,
 		as_dict=True,
 	)
 
+	set_uninvoiced_portions(rows)
+	apply_schedule_receipts(rows)
+
 	data = []
 	for row in rows:
+		if row.billing_status == "Paid" and not flt(row.received_amount):
+			continue
 		row.portion_amount = flt(row.portion_amount)
 		row.amount_received = flt(row.amount_received)
 		row.outstanding = row.portion_amount - row.amount_received
@@ -130,6 +145,34 @@ def get_data(filters):
 	return data
 
 
+def set_uninvoiced_portions(rows):
+	"""Without invoice payment terms the whole amount is one portion, due on the billed date."""
+	for row in rows:
+		if row.invoice_term:
+			continue
+		row.portion = 100
+		row.due_date = row.billed_date or row.billing_date
+		row.portion_amount = flt(row.amount_invoiced) or flt(row.billing_amount)
+
+
+def apply_schedule_receipts(rows):
+	"""
+	Upload Payment records receipts on the billing row (received_amount). When the invoice portions
+	carry no receipt of their own, spread that amount over them, earliest due first.
+	"""
+	portions = {}
+	for row in rows:
+		portions.setdefault(row.billing_row, []).append(row)
+
+	for group in portions.values():
+		if any(flt(row.amount_received) for row in group):
+			continue
+		remaining = flt(group[0].received_amount)
+		for row in group:
+			row.amount_received = max(min(remaining, flt(row.portion_amount)), 0)
+			remaining -= row.amount_received
+
+
 def get_ageing_bucket(days_overdue):
 	if not days_overdue:
 		return NOT_YET_DUE
@@ -140,7 +183,7 @@ def get_ageing_bucket(days_overdue):
 
 def get_message():
 	return _(
-		"Outstanding invoice portions as on the selected date. "
+		"Outstanding invoice portions as on the selected date; billed rows without an Invoice are due on their billed date. "
 		"<b>Overdue</b>: due date passed, nothing received &middot; "
 		"<b>Partially Paid</b>: some amount received, balance pending &middot; "
 		"<b>Due This Month</b>: falls due later this month."
