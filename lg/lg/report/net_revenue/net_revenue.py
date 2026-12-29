@@ -199,9 +199,6 @@ def add_revenue(case_rows, contract, term, window_start, window_end):
 	paid: term amount / days in the term's period * days of that period active in this month.
 	A contract starting on the 12th of a 31-day month earns 20 days; one expiring on the 15th earns 15.
 	"""
-	if contract.custom_contract_status == "Rejected":
-		return
-
 	start, end = max(term.period_from, window_start), min(term.period_to, window_end)
 	if contract.service_end and contract.service_end < end:
 		end = contract.service_end
@@ -234,6 +231,7 @@ def add_revenue(case_rows, contract, term, window_start, window_end):
 
 def get_message():
 	return _(
+		"Only <b>Active</b> contracts are included. "
 		"<b>Revenue</b>: the part of each contract's amount that belongs to the selected dates, counted day by day, "
 		"whether or not it is billed or paid. "
 		"<b>Pending Amount</b>: money not yet paid at the end of the period."
@@ -283,8 +281,8 @@ def get_report_summary(end):
 
 
 def get_contracts(filters):
-	# Junked contracts are old copies replaced by the Excel billing import
-	conditions = ["c.docstatus < 2", "IFNULL(c.custom_contract_status, '') != 'Junked'"]
+	# Only Active contracts count: Expired, Discontinue, Junked etc. are left out
+	conditions = ["c.docstatus < 2", "c.custom_contract_status = 'Active'"]
 	for key, column in (("contract", "c.name"), ("customer", "c.customer")):
 		if filters.get(key):
 			conditions.append(f"{column} = %({key})s")
@@ -297,7 +295,7 @@ def get_contracts(filters):
 	contracts = frappe.db.sql(
 		f"""
 		SELECT c.name, c.customer, c.region, c.branch, c.payment_frequency, c.billing_terms,
-			c.start_date, c.expiry_date, c.custom_contract_status, c.discontinue_date, c.amount
+			c.start_date, c.expiry_date, c.amount
 		FROM `tabCRM Contract` c
 		WHERE {" AND ".join(conditions)}
 			AND (
@@ -314,18 +312,14 @@ def get_contracts(filters):
 		as_dict=True,
 	)
 
+	# A duplicate is left out only when the contract counted instead of it is Active too
 	duplicates = get_duplicate_contracts()
-	contracts = [c for c in contracts if c.name not in duplicates]
+	active = set(frappe.get_all("CRM Contract", filters={"custom_contract_status": "Active"}, pluck="name"))
+	contracts = [c for c in contracts if duplicates.get(c.name) not in active]
 
 	for contract in contracts:
-		# Revenue stops at expiry, or earlier when the contract was discontinued
-		ends = [getdate(contract.expiry_date)] if contract.expiry_date else []
-		if contract.custom_contract_status == "Discontinue" and contract.discontinue_date:
-			try:
-				ends.append(getdate(contract.discontinue_date))
-			except Exception:
-				pass
-		contract.service_end = min(ends) if ends else None
+		# Revenue stops at expiry
+		contract.service_end = getdate(contract.expiry_date) if contract.expiry_date else None
 		contract.value_term = get_contract_value_term(contract)
 	return contracts
 
