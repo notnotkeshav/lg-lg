@@ -57,6 +57,7 @@
   "price_rate_as_per_ton",
   "column_break_enph",
   "price_rate_usd",
+  "usd_currency",
   "conversion_rate",
   "price_rate_as_tonusd",
   "conversion_date",
@@ -442,6 +443,17 @@
    "fieldname": "price_rate_usd",
    "fieldtype": "Currency",
    "label": "Price Rate as HP(USD)",
+   "options": "usd_currency",
+   "read_only": 1
+  },
+  {
+   "default": "USD",
+   "fieldname": "usd_currency",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "USD Currency",
+   "options": "Currency",
+   "print_hide": 1,
    "read_only": 1
   },
   {
@@ -811,7 +823,8 @@
    "default": "0",
    "fieldname": "price_rate_as_tonusd",
    "fieldtype": "Currency",
-   "label": "Price Rate as Ton(USD)"
+   "label": "Price Rate as Ton(USD)",
+   "options": "usd_currency"
   },
   {
    "depends_on": "eval:doc.price_rate_as_per_ton",
@@ -822,7 +835,8 @@
   {
    "fieldname": "total_as_ton_usd_",
    "fieldtype": "Currency",
-   "label": "Total as per Ton (USD)"
+   "label": "Total as per Ton (USD)",
+   "options": "usd_currency"
   },
   {
    "fieldname": "remarks_tab",
@@ -890,7 +904,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-10-09 09:56:47.693663",
+ "modified": "2026-12-29 13:20:00.000000",
  "modified_by": "Administrator",
  "module": "Lg",
  "name": "CRM Quotation",
