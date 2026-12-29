@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day, getdate, nowdate
 
-from lg.lg.report.duplicate_contracts import get_duplicate_contracts, get_imported_contracts
+from lg.lg.report.duplicate_contracts import get_duplicate_contracts
 
 BILLED = "Billed"
 NON_BILLED = "Non-Billed"
@@ -231,7 +231,7 @@ def add_revenue(case_rows, contract, term, window_start, window_end):
 
 def get_message():
 	return _(
-		"Only <b>Active</b> contracts from the billing Excel, or created after its import, are included. "
+		"Only <b>Active</b> contracts are included. "
 		"<b>Revenue</b>: the part of each contract's amount that belongs to the selected dates, counted day by day, "
 		"whether or not it is billed or paid. "
 		"<b>Pending Amount</b>: money not yet paid at the end of the period."
@@ -295,7 +295,7 @@ def get_contracts(filters):
 	contracts = frappe.db.sql(
 		f"""
 		SELECT c.name, c.customer, c.region, c.branch, c.payment_frequency, c.billing_terms,
-			c.start_date, c.expiry_date, c.amount, c.creation
+			c.start_date, c.expiry_date, c.amount
 		FROM `tabCRM Contract` c
 		WHERE {" AND ".join(conditions)}
 			AND (
@@ -316,15 +316,6 @@ def get_contracts(filters):
 	duplicates = get_duplicate_contracts()
 	active = set(frappe.get_all("CRM Contract", filters={"custom_contract_status": "Active"}, pluck="name"))
 	contracts = [c for c in contracts if duplicates.get(c.name) not in active]
-
-	# Once the billing Excel is imported it is the source of truth: older contracts that are not in it
-	# are left out. Contracts created after the import still count.
-	imported = get_imported_contracts()
-	if imported:
-		import_started = frappe.get_all(
-			"CRM Contract", filters={"name": ["in", list(imported)]}, pluck="creation", order_by="creation asc", limit=1
-		)[0]
-		contracts = [c for c in contracts if c.name in imported or c.creation > import_started]
 
 	for contract in contracts:
 		# Revenue stops at expiry
