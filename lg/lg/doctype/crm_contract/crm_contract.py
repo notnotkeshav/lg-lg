@@ -2270,7 +2270,7 @@ def upload_amc_billing(file_url, dry_run=0):
 					errors.append(_("\n\nRow {0}: contract {1} term {2} already has invoice {3}, skipped").format(
 						line, name, term["wty_start"], sched.invoice_id))
 					continue
-				sched.amount = term["total"]
+				sched.amount = sched.amount_billed = term["total"]
 				sched.invoice_id = term["invoice_no"]
 				sched.billed_date = term["invoice_date"]
 				if not sched.status or sched.status == "Not Billed" or sched.billed_in_term:

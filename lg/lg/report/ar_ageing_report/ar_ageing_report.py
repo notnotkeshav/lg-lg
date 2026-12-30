@@ -55,7 +55,7 @@ def get_data(filters):
         SELECT 
             c.name AS name,
             c.amount AS contract_amt,
-            ROUND(b.amount) AS amount,
+            ROUND(COALESCE(NULLIF(b.amount_billed, 0), b.amount)) AS amount,
             c.branch AS branch,
             c.region AS region,
             c.customer_name AS customer_name,

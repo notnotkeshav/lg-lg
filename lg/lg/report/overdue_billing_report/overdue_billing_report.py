@@ -28,7 +28,7 @@ def execute(filters=None):
             c.customer,
             c.project,
             b.billing_date,
-            b.amount,
+            IF(IFNULL(b.status, 'Not Billed') = 'Not Billed', b.amount, COALESCE(NULLIF(b.amount_billed, 0), b.amount)) AS amount,
             b.status,
             DATEDIFF(%(to_date)s, b.billing_date) AS days_overdue
         FROM 

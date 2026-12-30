@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, flt, get_first_day, get_last_day, getdate, nowdate
 
+from lg.lg.contract_totals import billed_amount
 from lg.lg.report.duplicate_contracts import get_duplicate_contracts
 
 BILLED = "Billed"
@@ -226,7 +227,8 @@ def add_revenue(case_rows, contract, term, window_start, window_end):
 	row["billing_terms"][term.billing_term or term.billing_date.strftime("%d-%m-%Y")] = None
 	row["revenue_date"] = min(row["revenue_date"] or term.billing_date, term.billing_date)
 	row["active_dates"].update(add_days(start, i) for i in range(days))
-	row["revenue"] += flt(term.amount) / term.period_days * days
+	amount = billed_amount(term) if term.get("billed_on") else flt(term.amount)
+	row["revenue"] += amount / term.period_days * days
 
 
 def get_message():
@@ -350,7 +352,7 @@ def get_billing_terms(contracts):
 		SELECT b.parent, b.billing_term, b.billing_date, b.billed_date, b.amount, b.status,
 			b.invoice_id, b.invoice_link, b.is_free, b.is_discountinue,
 			b.received_amount, b.payment_date, b.excel_start_date, b.excel_end_date, b.excel_days,
-			b.billed_in_term
+			b.billed_in_term, b.amount_billed
 		FROM `tabContract Billing Schedule` b
 		WHERE b.parenttype = 'CRM Contract' AND b.parent IN %(contracts)s
 			AND b.billing_date IS NOT NULL
@@ -494,6 +496,7 @@ def set_invoice_details(term, invoices):
 
 	invoice = invoices.get(term.invoice_link) or invoices.get((term.invoice_id, term.parent))
 	term.billed_on = getdate(term.billed_date or (invoice and invoice.posting_date) or term.billing_date)
+	term.invoice_amount = billed_amount(term)
 
 	if invoice and invoice.terms:
 		term.invoice_amount = sum(flt(t.portion_amount) for t in invoice.terms) or flt(invoice.amount_invoiced) or term.invoice_amount

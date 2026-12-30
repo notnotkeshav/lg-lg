@@ -78,7 +78,7 @@ def get_billed_data(filters):
 	rows = frappe.db.sql(
 		f"""
 		SELECT c.name AS contract_id, c.customer, c.region, c.branch, c.asm_name,
-			b.billing_term, b.billed_date, b.invoice_id AS invoice_no, b.amount AS billed_amount
+			b.billing_term, b.billed_date, b.invoice_id AS invoice_no, COALESCE(NULLIF(b.amount_billed, 0), b.amount) AS billed_amount
 		FROM `tabContract Billing Schedule` b
 		JOIN `tabCRM Contract` c ON c.name = b.parent AND b.parenttype = 'CRM Contract'
 		WHERE {" AND ".join(conditions)}
@@ -178,7 +178,7 @@ def get_data(filters):
 		f"""
 		SELECT
 			c.name AS contract_id, c.customer, c.project, c.region, c.branch, c.asm_name,
-			b.billing_term, b.billing_date, b.amount AS billing_amount,
+			b.billing_term, b.billing_date, COALESCE(NULLIF(b.amount_billed, 0), b.amount) AS billing_amount,
 			b.status AS billing_status, b.invoice_id AS invoice_no, b.billed_date,
 			b.name AS billing_row, b.received_amount,
 			i.amount_invoiced, t.name AS invoice_term,

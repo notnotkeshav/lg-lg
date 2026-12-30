@@ -11,6 +11,11 @@ def has_own_invoice(row):
 	return row.status not in (None, "", "Not Billed") and not row.billed_in_term
 
 
+def billed_amount(row):
+	"""What a billed term was invoiced for; `amount` is only its share when one invoice spans several terms."""
+	return flt(row.get("amount_billed")) or flt(row.get("amount"))
+
+
 def get_covering_terms(rows):
 	"""
 	{row name: the row of the term that billed it} for the unbilled rows of one contract whose whole period lies
@@ -37,22 +42,31 @@ def get_covering_terms(rows):
 
 def mark_billed_terms(rows):
 	"""
-	Set the status of the rows of one contract that another term's invoice covers, or no longer covers.
-	A covered row shows that invoice's amount; it is never added up (billed_in_term marks it).
+	Set the rows of one contract that another term's invoice covers, or no longer covers. Every term of such
+	an invoice shows its own share as `amount`; the invoiced total stays in `amount_billed` of the invoiced row.
 	"""
 	covered = get_covering_terms(rows)
+	covering = {term.name for term in covered.values()}
 	for row in rows:
+		share = flt(row.original_to_pay)
 		if has_own_invoice(row):
 			values = {"billed_in_term": None}
+			if row.name in covering and share:
+				values.update({"amount_billed": billed_amount(row), "amount": share})
+			elif share and flt(row.amount) == share and flt(row.amount_billed):
+				# no longer spans other terms: the row is the whole invoice again
+				values["amount"] = flt(row.amount_billed)
 		elif row.name in covered:
 			term = covered[row.name]
 			label = "{0} ({1})".format(term.billing_term, term.invoice_id) if term.invoice_id else term.billing_term
-			values = {"status": "Billed", "billed_in_term": label, "amount": flt(term.amount)}
+			values = {"status": "Billed", "billed_in_term": label}
+			if share:
+				values["amount"] = share
 		else:
 			values = {"status": "Not Billed", "billed_in_term": None}
 			# back to the term's own share once no invoice covers it
-			if row.billed_in_term and row.original_to_pay:
-				values["amount"] = flt(row.original_to_pay)
+			if row.billed_in_term and share:
+				values["amount"] = share
 		changed = {k: v for k, v in values.items() if (row.get(k) or None) != (v or None)}
 		if changed:
 			frappe.db.set_value("Contract Billing Schedule", row.name, changed, update_modified=False)
@@ -81,7 +95,7 @@ def get_totals(names):
 	rows = frappe.db.sql(
 		"""
 		SELECT parent, billing_date, billed_date, amount, status, invoice_id, invoice_link,
-			received_amount, payment_date, std_start_date, billed_in_term
+			received_amount, payment_date, std_start_date, billed_in_term, amount_billed
 		FROM `tabContract Billing Schedule`
 		WHERE parenttype = 'CRM Contract' AND parent IN %(names)s
 		""",
@@ -134,7 +148,7 @@ def mark_all_billed_terms(names):
 	for row in frappe.db.sql(
 		"""
 		SELECT name, parent, billing_term, status, invoice_id, billed_date, billed_in_term,
-			std_start_date, std_end_date, excel_start_date, excel_end_date, amount, original_to_pay
+			std_start_date, std_end_date, excel_start_date, excel_end_date, amount, original_to_pay, amount_billed
 		FROM `tabContract Billing Schedule`
 		WHERE parenttype = 'CRM Contract' AND parent IN %(names)s
 		ORDER BY parent, idx
