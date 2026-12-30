@@ -4,6 +4,8 @@ import frappe
 from frappe.utils import add_days, flt, getdate
 
 FIELDS = ("contract_value", "total_billed", "total_billing_pending", "total_paid", "total_payment_pending")
+# `billed_in_term` of a row whose "Already Billed" box was ticked by hand
+MARKED_BY_HAND = "Marked by hand"
 
 
 def has_own_invoice(row):
@@ -40,6 +42,25 @@ def get_covering_terms(rows):
 	return covered
 
 
+def get_short_terms(rows, covered):
+	"""
+	Names of the covered rows their invoice falls short of: its amount is used up term by term, in schedule
+	order, and a term it does not fully reach is only partly billed.
+	"""
+	short = set()
+	for term in {t.name: t for t in covered.values()}.values():
+		left = billed_amount(term)
+		for row in rows:
+			if row.name != term.name and covered.get(row.name) is not term:
+				continue
+			share = flt(row.original_to_pay)
+			# differences under a rupee are rounding
+			if row.name != term.name and share - left >= 1:
+				short.add(row.name)
+			left = max(left - share, 0)
+	return short
+
+
 def mark_billed_terms(rows):
 	"""
 	Set the rows of one contract that another term's invoice covers, or no longer covers. Every term of such
@@ -47,10 +68,11 @@ def mark_billed_terms(rows):
 	"""
 	covered = get_covering_terms(rows)
 	covering = {term.name for term in covered.values()}
+	short = get_short_terms(rows, covered)
 	for row in rows:
 		share = flt(row.original_to_pay)
 		if has_own_invoice(row):
-			values = {"billed_in_term": None}
+			values = {"billed_in_term": None, "already_billed": 0}
 			if row.name in covering and share:
 				values.update({"amount_billed": billed_amount(row), "amount": share})
 			elif share and flt(row.amount) == share and flt(row.amount_billed):
@@ -59,11 +81,14 @@ def mark_billed_terms(rows):
 		elif row.name in covered:
 			term = covered[row.name]
 			label = "{0} ({1})".format(term.billing_term, term.invoice_id) if term.invoice_id else term.billing_term
-			values = {"status": "Billed", "billed_in_term": label}
+			status = "Partly Billed" if row.name in short else "Billed"
+			values = {"status": status, "billed_in_term": label, "already_billed": 1}
 			if share:
 				values["amount"] = share
+		elif row.already_billed and row.billed_in_term in (None, "", MARKED_BY_HAND):
+			values = {"status": "Billed", "billed_in_term": MARKED_BY_HAND}
 		else:
-			values = {"status": "Not Billed", "billed_in_term": None}
+			values = {"status": "Not Billed", "billed_in_term": None, "already_billed": 0}
 			# back to the term's own share once no invoice covers it
 			if row.billed_in_term and share:
 				values["amount"] = share
@@ -147,7 +172,7 @@ def mark_all_billed_terms(names):
 	contracts = {}
 	for row in frappe.db.sql(
 		"""
-		SELECT name, parent, billing_term, status, invoice_id, billed_date, billed_in_term,
+		SELECT name, parent, billing_term, status, invoice_id, billed_date, billed_in_term, already_billed,
 			std_start_date, std_end_date, excel_start_date, excel_end_date, amount, original_to_pay, amount_billed
 		FROM `tabContract Billing Schedule`
 		WHERE parenttype = 'CRM Contract' AND parent IN %(names)s

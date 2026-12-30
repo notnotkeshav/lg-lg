@@ -27,6 +27,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, date_diff, flt, getdate, now_datetime, today
 
+from lg.lg.contract_totals import MARKED_BY_HAND
 from lg.lg.doctype.crm_contract.crm_contract import (
 	_amc_cell_date,
 	_amc_frequency,
@@ -646,6 +647,9 @@ def rearrange_billing_schedule(doc, unbilled_too=False):
 	for k, (s, e) in enumerate(slots):
 		std = period_days(s, e)
 		for row in placed.get(k) or [pending.pop(0) if pending else {f: None for f in fields}]:
+			# a tick made by hand stays; one set from another term's invoice is worked out again on save
+			if row.get("billed_in_term") not in (None, "", MARKED_BY_HAND):
+				row["already_billed"] = 0
 			old_billing_date = row.get("billing_date")
 			row.update({"std_start_date": s, "std_end_date": e, "std_days": std, "original_to_pay": to_pay, "billing_date": e if post else s})
 			if is_billed(row):
