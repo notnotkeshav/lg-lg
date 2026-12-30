@@ -72,6 +72,8 @@
   "billing_terms",
   "payment_term",
   "billing_schedule",
+  "month_breakup_section",
+  "month_breakup",
   "address_contacts",
   "section_break_dack",
   "customer_address",
@@ -449,6 +451,20 @@
    "options": "Contract Billing Schedule"
   },
   {
+   "collapsible": 1,
+   "fieldname": "month_breakup_section",
+   "fieldtype": "Section Break",
+   "label": "Month-wise Breakup"
+  },
+  {
+   "fieldname": "month_breakup",
+   "fieldtype": "Table",
+   "label": "Month-wise Breakup",
+   "no_copy": 1,
+   "options": "CRM Contract Month Split",
+   "read_only": 1
+  },
+  {
    "fieldname": "address_contacts",
    "fieldtype": "Tab Break",
    "label": "Address & Contacts"
@@ -649,7 +665,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-29 19:00:00.000000",
+ "modified": "2026-12-30 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Lg",
  "name": "CRM Contract",

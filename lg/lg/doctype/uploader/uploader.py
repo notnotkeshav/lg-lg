@@ -1,4 +1,5 @@
 import frappe
+from lg.lg.month_split import update_contract_split
 from frappe.model.document import Document
 from frappe.utils import getdate, nowdate, get_first_day, flt,add_months,today,add_days
 
@@ -89,6 +90,7 @@ class Uploader(Document):
                                     }
                                 )
                                 frappe.log_error(message=f"Updated Contract Billing Schedule: {sched.name} with invoice_id {row.invoice_id}", title="Uploader Log")
+                                update_contract_split(contract.name)
                                 break
 
                 else:

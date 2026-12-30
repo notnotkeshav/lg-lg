@@ -151,10 +151,10 @@ doc_events = {
 	"Region Branches": {"on_update": "lg.api.branch_asm.sync_contract_asm"},
 	# keep the billed / paid totals on the contract current
 	"CRM Contract": {
-		"on_update": "lg.lg.contract_totals.update_contract",
-		"on_update_after_submit": "lg.lg.contract_totals.update_contract",
+		"on_update": ["lg.lg.contract_totals.update_contract", "lg.lg.month_split.update_on_save"],
+		"on_update_after_submit": ["lg.lg.contract_totals.update_contract", "lg.lg.month_split.update_on_save"],
 	},
-	"Invoice": {"on_update": "lg.lg.contract_totals.update_from_invoice"},
+	"Invoice": {"on_update": ["lg.lg.contract_totals.update_from_invoice", "lg.lg.month_split.update_from_invoice"]},
 }
 
 # doc_events = {

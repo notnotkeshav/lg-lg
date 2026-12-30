@@ -134,16 +134,21 @@ def _read_sheet(file_url):
 			rec["why"] = why
 			problems.append(rec)
 			continue
-		rec["days"] = date_diff(end, start)  # same as the Excel "Days" column (=WTY End - WTY Start)
+		rec["days"] = period_days(start, end)
 		rec["frequency"] = _frequency(rec)
 		_row_amounts(rec, rec["frequency"])
 		out.append(rec)
 	return out, problems, unbilled
 
 
+def period_days(start, end):
+	"""Days of a period, both ends counted: 30-10-25 to 29-01-26 = 92."""
+	return date_diff(end, start) + 1
+
+
 def _calendar_days(start, frequency):
-	"""Days of the standard period that starts on `start`, counted like Excel (end - start): Jan 1 quarterly = 89."""
-	return date_diff(add_days(add_months(start, MONTHS[frequency]), -1), start)
+	"""Days of the standard period that starts on `start`: Jan 1 quarterly = 90."""
+	return period_days(start, add_days(add_months(start, MONTHS[frequency]), -1))
 
 
 def _row_amounts(rec, frequency):
@@ -391,7 +396,7 @@ def _fill_schedule(doc, group, payments=None):
 	for k, (s, e) in enumerate(slots):
 		for r in taken.get(k) or [None]:
 			seq += 1
-			std = date_diff(e, s)  # days to bill of this calendar period, counted like Excel (end - start)
+			std = period_days(s, e)  # days to bill of this calendar period
 			bill_date = s if billing_terms == "Advance" else e
 			row = {
 				"billing_term": _billing_ordinal(seq), "billing_date": bill_date, "payment_date": str(bill_date),
@@ -639,7 +644,7 @@ def rearrange_billing_schedule(doc, unbilled_too=False):
 	post = doc.billing_terms == "Post"
 	out = []
 	for k, (s, e) in enumerate(slots):
-		std = date_diff(e, s)
+		std = period_days(s, e)
 		for row in placed.get(k) or [pending.pop(0) if pending else {f: None for f in fields}]:
 			old_billing_date = row.get("billing_date")
 			row.update({"std_start_date": s, "std_end_date": e, "std_days": std, "original_to_pay": to_pay, "billing_date": e if post else s})

@@ -1,0 +1,140 @@
+{
+ "actions": [],
+ "creation": "2026-12-30 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "month",
+  "month_label",
+  "billing_term",
+  "invoice_id",
+  "period_start",
+  "period_end",
+  "status",
+  "days",
+  "share",
+  "billed",
+  "not_billed",
+  "invoiced",
+  "paid",
+  "payment_pending"
+ ],
+ "fields": [
+  {
+   "fieldname": "month",
+   "fieldtype": "Date",
+   "label": "Month",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "month_label",
+   "fieldtype": "Data",
+   "label": "Month",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "billing_term",
+   "fieldtype": "Data",
+   "label": "Billing Term",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "invoice_id",
+   "fieldtype": "Data",
+   "label": "Invoice Number",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "period_start",
+   "fieldtype": "Date",
+   "label": "Period Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_end",
+   "fieldtype": "Date",
+   "label": "Period End",
+   "read_only": 1
+  },
+  {
+   "fieldname": "days",
+   "fieldtype": "Int",
+   "label": "Days",
+   "read_only": 1
+  },
+  {
+   "fieldname": "share",
+   "fieldtype": "Currency",
+   "label": "Share",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "billed",
+   "fieldtype": "Currency",
+   "label": "Billed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "not_billed",
+   "fieldtype": "Currency",
+   "label": "Not Billed",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "invoiced",
+   "fieldtype": "Currency",
+   "label": "Invoiced",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "paid",
+   "fieldtype": "Currency",
+   "label": "Paid",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "payment_pending",
+   "fieldtype": "Currency",
+   "label": "Payment Pending",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Not Billed\nPartly Billed\nBilled\nPartly Paid\nPaid",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "in_list_view": 1,
+   "columns": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-30 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Lg",
+ "name": "CRM Contract Month Split",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -33,7 +33,10 @@
   "column_break_amt",
   "original_to_pay",
   "amount_billed",
-  "billing_difference"
+  "billing_difference",
+  "section_break_month_split",
+  "month_split",
+  "month_split_json"
  ],
  "fields": [
   {
@@ -230,12 +233,30 @@
    "label": "Billed - To Pay",
    "allow_on_submit": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "section_break_month_split",
+   "fieldtype": "Section Break",
+   "label": "Month-wise Share"
+  },
+  {
+   "fieldname": "month_split",
+   "fieldtype": "HTML",
+   "label": "Month-wise Share"
+  },
+  {
+   "fieldname": "month_split_json",
+   "fieldtype": "JSON",
+   "hidden": 1,
+   "label": "Month-wise Share (JSON)",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-29 19:00:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Lg",
  "name": "Contract Billing Schedule",

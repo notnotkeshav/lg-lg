@@ -500,6 +500,9 @@ function show_complete_activity_dialog(frm, type, id) {
 
 
 frappe.ui.form.on('Contract Billing Schedule', {
+	form_render: function (frm, cdt, cdn) {
+		show_month_split(frm, cdn);
+	},
 	upload: function (frm, cdt, cdn) {
 		let row = locals[cdt][cdn];
 		if (!row.upload) return;
@@ -531,6 +534,38 @@ frappe.ui.form.on('Contract Billing Schedule', {
 
 
 
+
+// Month-wise share of a billing term, shown inside its row (from the saved contract)
+async function show_month_split(frm, cdn) {
+	const field = frm.fields_dict.billing_schedule.grid.grid_rows_by_docname[cdn]?.grid_form?.fields_dict.month_split;
+	if (!field) return;
+	if (frm.is_new() || frm.is_dirty()) {
+		field.$wrapper.html(`<p class="text-muted">${__("Save the contract to see the month-wise share.")}</p>`);
+		return;
+	}
+	const { message } = await frappe.call("lg.lg.month_split.get_month_split", { contract: frm.doc.name });
+	const months = (message || {})[cdn];
+	if (!months) {
+		field.$wrapper.html(`<p class="text-muted">${__("No billing period for this term.")}</p>`);
+		return;
+	}
+	const money = (value) => format_currency(value, frm.doc.currency);
+	const sum = (key) => months.reduce((total, m) => total + m[key], 0);
+	const columns = [
+		["share", __("Share")], ["not_billed", __("Of which Not Billed")], ["invoiced", __("Invoiced")],
+		["paid", __("Paid")], ["payment_pending", __("Payment Pending")],
+	];
+	const line = (label, status, days, value) =>
+		`<tr><td>${label}</td><td>${status}</td><td class="text-right">${days}</td>${columns
+			.map(([key]) => `<td class="text-right">${value(key) ? money(value(key)) : "-"}</td>`)
+			.join("")}</tr>`;
+	field.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered table-sm">
+		<thead><tr><th>${__("Month")}</th><th>${__("Status")}</th><th class="text-right">${__("Days")}</th>
+		${columns.map(([, label]) => `<th class="text-right">${label}</th>`).join("")}</tr></thead>
+		<tbody>${months.map((m) => line(m.month, __(m.status), m.days, (key) => m[key])).join("")}</tbody>
+		<tfoot>${line(__("Total"), "", sum("days"), sum)}</tfoot>
+	</table></div>`);
+}
 
 // ============================================================================
 // Billing schedule auto-generation (same behaviour as CRM Quotation)
