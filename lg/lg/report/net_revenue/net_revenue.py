@@ -5,14 +5,13 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day, getdate, nowdate
+from frappe.utils import add_days, add_months, cint, flt, get_first_day, get_last_day, getdate, nowdate
 
 from lg.lg.report.duplicate_contracts import get_duplicate_contracts
 
 BILLED = "Billed"
-NON_BILLED = "Non-Billed"
-REVENUE = "Revenue"
-CASES = (BILLED, NON_BILLED, REVENUE)
+NON_BILLED = "Not Billed"
+CASES = (BILLED, NON_BILLED)
 
 
 def execute(filters=None):
@@ -52,7 +51,7 @@ def get_columns():
 		{"label": _("Branch"), "fieldname": "branch", "fieldtype": "Link", "options": "Region Branches", "width": 100},
 		{"label": _("Payment Frequency"), "fieldname": "payment_frequency", "fieldtype": "Data", "width": 110},
 		{"label": _("Installments"), "fieldname": "billing_terms", "fieldtype": "Data", "width": 150},
-		{"label": _("Oldest Billing Date"), "fieldname": "billing_date", "fieldtype": "Date", "width": 150},
+		{"label": _("Billing Date"), "fieldname": "billing_date", "fieldtype": "Date", "width": 150},
 		{"label": _("Days Pending"), "fieldname": "days_overdue", "fieldtype": "Int", "width": 90},
 		{"label": _("Pending Bills"), "fieldname": "pending_terms", "fieldtype": "Int", "width": 100},
 		{"label": _("Billed Amount"), "fieldname": "billed_value", "fieldtype": "Currency", "width": 120},
@@ -67,7 +66,8 @@ def get_columns():
 def get_data(filters):
 	"""
 	Returns the tree rows (month -> case -> contract), the month rows shown (for the chart) and the
-	month row for the last month of the range, i.e. the position at the end of the range.
+	totals of the selected range. A month holds only the terms billed (Billed) or due for billing
+	(Non-Billed) in it, so nothing from before the range is carried forward.
 	"""
 	contracts = get_contracts(filters)
 	if not contracts:
@@ -76,8 +76,9 @@ def get_data(filters):
 	terms_by_contract = get_billing_terms(contracts)
 	today = getdate(nowdate())
 	data, months = [], []
-	month_row = None
-	total_revenue = 0.0
+	totals = {key: new_totals() for key in (None, BILLED, NON_BILLED)}
+	overdue_90 = 0.0
+	as_on = min(filters.to_date, today)
 
 	for window_start, window_end in get_month_windows(filters.from_date, filters.to_date):
 		# case -> contract -> aggregated row
@@ -89,25 +90,25 @@ def get_data(filters):
 					add_revenue(case_rows, contract, contract.value_term, window_start, window_end)
 				continue
 			for term in terms_by_contract[contract.name]:
-				add_term(case_rows, contract, term, window_start, window_end)
+				add_term(case_rows, contract, term, window_start, window_end, filters.to_date)
 				add_revenue(case_rows, contract, term, window_start, window_end)
 
-		as_on = min(window_end, today)
 		month_row = {"label": window_start.strftime("%b-%Y"), "indent": 0, **new_totals()}
 		month_rows = []
 		for case in CASES:
 			if filters.case and case not in filters.case:
 				continue
-			rows = sorted(case_rows[case].values(), key=lambda r: (r["billing_date"], r["contract_id"]))
-			if case == REVENUE and not rows:
-				continue
+			rows = list(case_rows[case].values())
+			for row in rows:
+				revenue_date = row.pop("revenue_date")
+				row["billing_date"] = row["billing_date"] or revenue_date
+			# contracts with something pending first, then those that only earned revenue
+			rows.sort(key=lambda r: (not r["pending_terms"], r["billing_date"], r["contract_id"]))
 			case_row = {"label": case, "indent": 1, **new_totals()}
 			for row in rows:
 				row["billing_terms"] = ", ".join(row["billing_terms"])
-				if case == REVENUE:
-					row["active_days"] = len(row.pop("active_dates"))
-				else:
-					row["days_overdue"] = max((as_on - row["billing_date"]).days, 0)
+				row["active_days"] = len(row.pop("active_dates"))
+				row["days_overdue"] = max((as_on - row["billing_date"]).days, 0) if row["pending_terms"] else 0
 				add_to_totals(case_row, row)
 			add_to_totals(month_row, case_row)
 			month_row[case] = case_row
@@ -121,7 +122,11 @@ def get_data(filters):
 			if row["indent"] == 2 and row.get("days_overdue", 0) > 90:
 				month_row["overdue_90"] += row["to_collect"]
 
-		total_revenue += month_row["revenue"]
+		add_to_totals(totals[None], month_row)
+		for case in (BILLED, NON_BILLED):
+			if case in month_row:
+				add_to_totals(totals[case], month_row[case])
+		overdue_90 += month_row["overdue_90"]
 		if not month_row["pending_terms"] and not month_row["revenue"]:
 			# Nothing due, outstanding or earned in this month - skip it rather than showing an empty tree
 			continue
@@ -130,45 +135,24 @@ def get_data(filters):
 		data.append({k: v for k, v in month_row.items() if k not in (*CASES, "overdue_90")})
 		data.extend(month_rows)
 
-	if len(months) > 1 or (months and months[-1] is not month_row):
-		# Pending amounts carry forward month to month, so the range total is the position at the
-		# end of the range; only the pro-rata revenue adds up across months.
+	if len(months) > 1:
 		data.append({
-			"label": _("Total (as on {0})").format(frappe.format(window_end, "Date")),
+			"label": _("Total ({0} to {1})").format(
+				frappe.format(filters.from_date, "Date"), frappe.format(filters.to_date, "Date")
+			),
 			"indent": 0,
 			"is_total": 1,
-			**{key: month_row[key] for key in new_totals()},
-			"revenue": total_revenue,
+			**totals[None],
 		})
-	if month_row:
-		month_row["range_revenue"] = total_revenue
-	return data, months, month_row
+	return data, months, {**totals[None], BILLED: totals[BILLED], NON_BILLED: totals[NON_BILLED], "overdue_90": overdue_90}
 
 
 def collected_pct(row):
 	return flt(flt(row["received"]) / flt(row["billed_value"]) * 100, 2) if row["billed_value"] else 0
 
 
-def add_term(case_rows, contract, term, window_start, window_end):
-	"""Place one billing term under Billed / Non-Billed for the month window ending on window_end."""
-	if not term.billing_date or term.billing_date > window_end:
-		# Not yet due for billing in this month
-		return
-
-	billed_on = term.billed_on
-	if billed_on and billed_on <= window_end:
-		received = sum(amount for paid_on, amount in term.payments if paid_on <= window_end)
-		to_collect = flt(term.invoice_amount) - received
-		if to_collect <= 0.005:
-			return
-		case = BILLED
-		billed_value = term.invoice_amount
-	else:
-		# Billing date is in this month or already passed but invoice not raised yet
-		case = NON_BILLED
-		received = 0
-		billed_value = to_collect = flt(term.amount)
-
+def get_row(case_rows, case, contract):
+	"""The contract's row under Billed / Not Billed."""
 	row = case_rows[case].get(contract.name)
 	if not row:
 		row = case_rows[case][contract.name] = {
@@ -180,13 +164,41 @@ def add_term(case_rows, contract, term, window_start, window_end):
 			"region": contract.region,
 			"branch": contract.branch,
 			"payment_frequency": contract.payment_frequency,
-			"billing_terms": [],
-			"billing_date": term.billing_date,
+			"billing_terms": {},  # ordered, without repeats
+			"billing_date": None,
+			"revenue_date": None,
+			"active_dates": set(),
 			**new_totals(),
 		}
+	return row
 
-	row["billing_terms"].append(term.billing_term or term.billing_date.strftime("%d-%m-%Y"))
-	row["billing_date"] = min(row["billing_date"], term.billing_date)
+
+def add_term(case_rows, contract, term, window_start, window_end, to_date):
+	"""
+	Place one billing term in the month window: under Billed in the month it was invoiced, else under
+	Non-Billed in the month it was due for billing. Payments count up to the end of the selected range.
+	"""
+	billed_on = term.billed_on
+	if billed_on and billed_on <= to_date:
+		if not window_start <= billed_on <= window_end:
+			return
+		received = sum(amount for paid_on, amount in term.payments if paid_on <= to_date)
+		to_collect = flt(term.invoice_amount) - received
+		if to_collect <= 0.005:
+			return
+		case = BILLED
+		billed_value = term.invoice_amount
+	else:
+		# a term invoiced after the range is counted in its invoice month, never as Non-Billed
+		if billed_on or term.covered or not window_start <= term.billing_date <= window_end:
+			return
+		case = NON_BILLED
+		received = 0
+		billed_value = to_collect = flt(term.amount)
+
+	row = get_row(case_rows, case, contract)
+	row["billing_terms"][term.billing_term or term.billing_date.strftime("%d-%m-%Y")] = None
+	row["billing_date"] = min(row["billing_date"] or term.billing_date, term.billing_date)
 	row["pending_terms"] += 1
 	row["billed_value"] += flt(billed_value)
 	row["received"] += received
@@ -199,32 +211,20 @@ def add_revenue(case_rows, contract, term, window_start, window_end):
 	paid: term amount / days in the term's period * days of that period active in this month.
 	A contract starting on the 12th of a 31-day month earns 20 days; one expiring on the 15th earns 15.
 	"""
+	if term.covered:
+		# Already billed, and earned, as part of another term's period
+		return
 	start, end = max(term.period_from, window_start), min(term.period_to, window_end)
 	if contract.service_end and contract.service_end < end:
 		end = contract.service_end
 	if start > end:
 		return
 
-	row = case_rows[REVENUE].get(contract.name)
-	if not row:
-		row = case_rows[REVENUE][contract.name] = {
-			"label": contract.name,
-			"indent": 2,
-			"case": REVENUE,
-			"contract_id": contract.name,
-			"customer": contract.customer,
-			"region": contract.region,
-			"branch": contract.branch,
-			"payment_frequency": contract.payment_frequency,
-			"billing_terms": [],
-			"billing_date": term.billing_date,
-			"active_dates": set(),
-			**new_totals(),
-		}
-
+	# revenue sits with its term: under Billed once that term is invoiced, else under Not Billed
+	row = get_row(case_rows, BILLED if term.get("billed_on") else NON_BILLED, contract)
 	days = (end - start).days + 1
-	row["billing_terms"].append(term.billing_term or term.billing_date.strftime("%d-%m-%Y"))
-	row["billing_date"] = min(row["billing_date"], term.billing_date)
+	row["billing_terms"][term.billing_term or term.billing_date.strftime("%d-%m-%Y")] = None
+	row["revenue_date"] = min(row["revenue_date"] or term.billing_date, term.billing_date)
 	row["active_dates"].update(add_days(start, i) for i in range(days))
 	row["revenue"] += flt(term.amount) / term.period_days * days
 
@@ -232,9 +232,10 @@ def add_revenue(case_rows, contract, term, window_start, window_end):
 def get_message():
 	return _(
 		"Only <b>Active</b> contracts are included. "
-		"<b>Revenue</b>: the part of each contract's amount that belongs to the selected dates, counted day by day, "
-		"whether or not it is billed or paid. "
-		"<b>Pending Amount</b>: money not yet paid at the end of the period."
+		"<b>Revenue</b>: the part of each contract's amount that belongs to the selected dates, counted day by day; "
+		"it is shown under Billed or Not Billed by whether that term is invoiced. "
+		"<b>Billed</b> / <b>Not Billed</b> pending amounts: only what was invoiced / was due for billing in the selected dates. "
+		"<b>Pending Amount</b>: the part of those not paid by the end date."
 	)
 
 
@@ -264,12 +265,12 @@ def case_value(month_row, case):
 
 
 def get_report_summary(end):
-	"""KPI cards for the position at the end of the selected range."""
+	"""KPI cards for the selected range."""
 	billed = end.get(BILLED) or new_totals()
 	non_billed = end.get(NON_BILLED) or new_totals()
 	to_collect = flt(end["to_collect"])
 
-	revenue = flt(end.get("range_revenue"))
+	revenue = flt(end["revenue"])
 	return [
 		{"label": _("Revenue"), "value": revenue, "datatype": "Currency", "indicator": "Green"},
 		{"label": _("Pending Amount"), "value": to_collect, "datatype": "Currency", "indicator": "Red" if to_collect else "Green"},
@@ -302,7 +303,7 @@ def get_contracts(filters):
 				EXISTS (
 					SELECT 1 FROM `tabContract Billing Schedule` b
 					WHERE b.parent = c.name AND b.parenttype = 'CRM Contract'
-						AND b.billing_date <= %(to_date)s
+						AND (b.billing_date <= %(to_date)s OR b.billed_date <= %(to_date)s)
 				)
 				OR (c.start_date <= %(to_date)s AND IFNULL(c.expiry_date, c.start_date) >= %(from_date)s)
 			)
@@ -348,7 +349,8 @@ def get_billing_terms(contracts):
 		"""
 		SELECT b.parent, b.billing_term, b.billing_date, b.billed_date, b.amount, b.status,
 			b.invoice_id, b.invoice_link, b.is_free, b.is_discountinue,
-			b.received_amount, b.payment_date
+			b.received_amount, b.payment_date, b.excel_start_date, b.excel_end_date, b.excel_days,
+			b.billed_in_term
 		FROM `tabContract Billing Schedule` b
 		WHERE b.parenttype = 'CRM Contract' AND b.parent IN %(contracts)s
 			AND b.billing_date IS NOT NULL
@@ -367,6 +369,7 @@ def get_billing_terms(contracts):
 		set_billing_periods(contract_map[name], terms)
 		for term in terms:
 			set_invoice_details(term, invoices)
+		set_billed_periods(terms)
 		# Free / discontinued terms only mattered for working out the billing periods
 		terms_by_contract[name] = [t for t in terms if not t.is_free and not t.is_discountinue]
 
@@ -399,6 +402,34 @@ def set_billing_periods(contract, terms):
 		if term.period_to < term.period_from:
 			term.period_to = term.period_from
 		term.period_days = (term.period_to - term.period_from).days + 1
+
+
+def set_billed_periods(terms):
+	"""
+	A term whose invoice runs past the term (one invoice may cover several years) is earned over the
+	period actually billed, counted in the Excel's days. An unbilled term inside such a period is covered.
+	"""
+	billed = []
+	for term in terms:
+		term.covered = bool(term.billed_in_term)
+		if not (term.billed_on and term.excel_start_date and term.excel_end_date):
+			continue
+		start, end = getdate(term.excel_start_date), getdate(term.excel_end_date)
+		billed.append((start, end))
+		days = cint(term.excel_days)
+		# the Excel counts end - start; ignore day counts that do not match the dates
+		# only an invoice running past its own term moves the period: a shorter one keeps the term's
+		# period, else the rest of the term would earn nothing
+		if days > 0 and days - (end - start).days in (0, 1) and end > add_days(term.period_to, 4):
+			term.period_from, term.period_days = start, days
+			term.period_to = getdate(add_days(start, days - 1))
+
+	for term in terms:
+		if not term.billed_on:
+			term.covered = term.covered or any(
+				start <= add_days(term.period_from, 4) and end >= add_days(term.period_to, -4)
+				for start, end in billed
+			)
 
 
 def months_between(dates):
@@ -457,7 +488,8 @@ def set_invoice_details(term, invoices):
 	term.billed_on = None
 	term.payments = []
 	term.invoice_amount = flt(term.amount)
-	if term.status == "Not Billed":
+	# Rows with billed_in_term are billed through another term: their money is counted there
+	if term.status == "Not Billed" or term.billed_in_term:
 		return
 
 	invoice = invoices.get(term.invoice_link) or invoices.get((term.invoice_id, term.parent))

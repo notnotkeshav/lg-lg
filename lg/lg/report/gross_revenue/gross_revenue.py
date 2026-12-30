@@ -151,6 +151,8 @@ def get_data(filters):
 
 	conditions = [
 		# A "Paid" row still has a balance when less than the billed amount was received
+		# billed as part of another term: the money is on that term
+		"IFNULL(b.billed_in_term, '') = ''",
 		"""(b.status IN ('Billed', 'Partly Paid')
 			OR (b.status = 'Paid' AND IFNULL(b.received_amount, '') NOT IN ('', '0')))""",
 		# Junked contracts are old copies replaced by the Excel billing import

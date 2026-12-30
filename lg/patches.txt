@@ -7,3 +7,4 @@ lg.patches.v1_0.normalize_contract_discontinue_date
 # Patches added in this section will be executed after doctypes are migrated
 lg.patches.v1_0.drop_customizations_baked_into_schema
 lg.patches.v1_0.rename_billing_statuses
+lg.patches.v1_0.set_contract_billing_totals

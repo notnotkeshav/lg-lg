@@ -18,7 +18,7 @@ def execute(filters=None):
         conditions.append("c.project = %(project)s")
         sql_filters["project"] = filters["project"]
 
-    conditions.append("(b.status IS NULL OR b.status != 'Paid')")
+    conditions.append("(b.status IS NULL OR b.status != 'Paid') AND IFNULL(b.billed_in_term, '') = ''")
 
     where_clause = " AND ".join(conditions)
 

@@ -149,6 +149,12 @@ override_doctype_class = {
 doc_events = {
 	# the ASM of a contract is the branch head: a new head moves the branch's contracts to them
 	"Region Branches": {"on_update": "lg.api.branch_asm.sync_contract_asm"},
+	# keep the billed / paid totals on the contract current
+	"CRM Contract": {
+		"on_update": "lg.lg.contract_totals.update_contract",
+		"on_update_after_submit": "lg.lg.contract_totals.update_contract",
+	},
+	"Invoice": {"on_update": "lg.lg.contract_totals.update_from_invoice"},
 }
 
 # doc_events = {

@@ -21,7 +21,7 @@ frappe.query_reports["Net Revenue"] = {
 			fieldname: "case",
 			label: __("Type"),
 			fieldtype: "Select",
-			options: ["", "Billed", "Non-Billed", "Revenue"],
+			options: ["", "Billed", "Not Billed"],
 		},
 		{
 			fieldname: "contract",
@@ -54,7 +54,7 @@ frappe.query_reports["Net Revenue"] = {
 
 	onload() {
 		// Row styling is keyed off marker classes the formatter puts in the cells, since the
-		// datatable gives no per-row hook. Billed / Non-Billed rows show their totals only while
+		// datatable gives no per-row hook. Billed / Not Billed rows show their totals only while
 		// collapsed; once expanded the contract rows below carry the numbers. The datatable caches
 		// formatted cells, so that is driven by the tree-close class it toggles on the label cell.
 		$("#net-revenue-style").remove();
@@ -65,8 +65,7 @@ frappe.query_reports["Net Revenue"] = {
 			}
 			.dt-row:has(.nr-month) .dt-cell__content { font-weight: 600; }
 			.dt-row:has(.nr-case--billed) .dt-cell { background: color-mix(in srgb, var(--bg-orange) 35%, transparent); }
-			.dt-row:has(.nr-case--non-billed) .dt-cell { background: color-mix(in srgb, var(--bg-blue) 35%, transparent); }
-			.dt-row:has(.nr-case--revenue) .dt-cell { background: color-mix(in srgb, var(--bg-green) 35%, transparent); }
+			.dt-row:has(.nr-case--not-billed) .dt-cell { background: color-mix(in srgb, var(--bg-blue) 35%, transparent); }
 			.dt-row:has(.nr-total) .dt-cell {
 				background: var(--subtle-accent);
 				border-top: 2px solid var(--gray-500);
@@ -119,9 +118,9 @@ frappe.query_reports["Net Revenue"] = {
 		}
 
 		if (data.indent === 1) {
-			const color = { Billed: "orange", "Non-Billed": "blue", Revenue: "green" }[data.label] || "blue";
+			const color = { Billed: "orange", "Not Billed": "blue" }[data.label] || "blue";
 			if (field === "label") {
-				const marker = `nr-case--${data.label.toLowerCase()}`;
+				const marker = `nr-case--${data.label.toLowerCase().replace(" ", "-")}`;
 				return `<span class="${marker}">${pill(color)}</span>`;
 			}
 			return `<span class="nr-case-total"><b>${value}</b></span>`;

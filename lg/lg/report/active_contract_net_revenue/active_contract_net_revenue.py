@@ -59,7 +59,8 @@ def get_data(filters):
 		SELECT c.name AS contract, c.customer,
 			IFNULL(NULLIF(o.organization_name, ''), c.customer_name) AS customer_name,
 			c.bill_ship_code AS bill_to_code, c.region, c.branch,
-			c.start_date, c.expiry_date, c.amount
+			c.start_date, c.expiry_date,
+			IFNULL(NULLIF(c.contract_value, 0), c.amount) AS amount
 		FROM `tabCRM Contract` c
 		LEFT JOIN `tabCRM Organization` o ON o.name = c.customer
 		WHERE {" AND ".join(conditions)}
