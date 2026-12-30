@@ -981,7 +981,7 @@ def check_billing_schedule_and_notify():
 				continue
 
 			# sirf wahi row consider karo jisme is_advance = 0 aur status = Pending ho
-			if row.is_advance == 0 and row.status == "Pending":
+			if row.is_advance == 0 and row.status == "Not Billed":
 				days_passed = date_diff(today(), getdate(row.billing_date))
 				print(f"➡️ Row Billing Date: {row.billing_date}, Days Passed: {days_passed}, is_discountinue: {row.is_discountinue}")
 
@@ -1095,7 +1095,7 @@ def get_branch_head_reminders(as_on=None):
 		SELECT c.name AS contract, c.customer, c.branch, b.billing_term, b.billing_date, b.amount
 		FROM `tabContract Billing Schedule` b
 		JOIN `tabCRM Contract` c ON c.name = b.parent AND b.parenttype = 'CRM Contract'
-		WHERE b.status = 'Pending'
+		WHERE b.status = 'Not Billed'
 			AND b.billing_date >= %(month_start)s AND b.billing_date < %(next_month_start)s
 			AND c.docstatus < 2
 			AND IFNULL(c.custom_contract_status, '') NOT IN ('Discontinue', 'Rejected', 'Junked')
@@ -1123,7 +1123,7 @@ def get_branch_head_reminders(as_on=None):
 	for row in pending_payments:
 		row.outstanding = flt(row.portion_amount) - flt(row.amount_received)
 		if flt(row.amount_received) > 0:
-			row.payment_status = "Partially Paid"
+			row.payment_status = "Partly Paid"
 		elif getdate(row.due_date) < month_start:
 			row.payment_status = "Overdue"
 		else:
@@ -1535,7 +1535,7 @@ def upload_billing(file_url):
 	contract) fills the first billing_schedule row whose Invoice Number and Billed Date are both
 	blank; already billed rows are passed over. If no such row is left, that Excel row is skipped
 	with a reason naming the contract. Each filled row gets billed_date, invoice_id and status
-	"Invoice Raised"; the contract's payment_frequency is set from the billing terms column.
+	"Billed"; the contract's payment_frequency is set from the billing terms column.
 	"""
 	import openpyxl
 
@@ -1627,7 +1627,7 @@ def upload_billing(file_url):
 			if not sched.billing_date:
 				sched.billing_date = billed
 			sched.invoice_id = _billing_cell_text(cell("invoice_id"))
-			sched.status = "Invoice Raised"
+			sched.status = "Billed"
 			filled[current] += 1
 		except Exception as e:
 			errors.append(_("\n\nRow {0}: {1}").format(line, str(e)))
@@ -1668,7 +1668,7 @@ def upload_payment(file_url):
 	invoice_id = Invoice No. For a matched row:
 	- Overdue Amount is 0: received_amount = Excel Amount, overdue_amount = Excel Amount - received.
 	- Overdue Amount is not 0: overdue_amount = Excel Overdue Amount, received_amount = Excel Amount - overdue.
-	payment_date is set to today and status becomes "Paid" (nothing overdue) or "Partially Paid".
+	payment_date is set to today and status becomes "Paid" (nothing overdue) or "Partly Paid".
 	Rows that cannot be matched are reported with a reason.
 	"""
 	import openpyxl
@@ -1744,7 +1744,7 @@ def upload_payment(file_url):
 			sched.received_amount = _billing_number_text(received)
 			sched.overdue_amount = overdue
 			sched.payment_date = str(getdate(nowdate()))
-			sched.status = "Partially Paid" if overdue else "Paid"
+			sched.status = "Partly Paid" if overdue else "Paid"
 			doc.flags.payment_updated = True
 		except Exception as e:
 			errors.append(_("\n\nRow {0}: {1}").format(line, str(e)))
@@ -1912,7 +1912,7 @@ def _amc_regenerate_schedule(doc, dates):
 			"payment_date": str(add_days(d, min_days)),
 			"amount": each if i < len(dates) - 1 else flt(flt(doc.amount) - each * (len(dates) - 1), 2),
 			"billing_term": _billing_ordinal(i + 1),
-			"status": "Pending",
+			"status": "Not Billed",
 		})
 
 
@@ -1936,7 +1936,7 @@ def upload_amc_billing(file_url, dry_run=0):
 	  several at the same branch. The contract Amount itself is never changed.
 	- The billing schedule is (re)generated for that frequency unless billing already started on
 	  it; the term is then filled with Amount = Total, Invoice Number, Billed Date and status
-	  "Invoice Raised" (a Paid / Partially Paid term keeps its status). A term missing from an
+	  "Billed" (a Paid / Partly Paid term keeps its status). A term missing from an
 	  already billed schedule is added.
 	With dry_run nothing is saved; the same report is returned.
 	"""
@@ -2199,7 +2199,7 @@ def upload_amc_billing(file_url, dry_run=0):
 			if amount_changed:
 				doc.amount = expected
 
-			started = any(s.invoice_id or s.billed_date or (s.status and s.status != "Pending") for s in doc.billing_schedule)
+			started = any(s.invoice_id or s.billed_date or (s.status and s.status != "Not Billed") for s in doc.billing_schedule)
 			if not started and (not doc.billing_schedule or doc.billing_terms != billing_terms or doc.payment_frequency != frequency):
 				doc.billing_terms, doc.payment_frequency = billing_terms, frequency
 				_amc_regenerate_schedule(doc, _amc_billing_dates(doc.start_date, doc.expiry_date, frequency, billing_terms))
@@ -2215,7 +2215,7 @@ def upload_amc_billing(file_url, dry_run=0):
 					sched = doc.append("billing_schedule", {
 						"billing_date": bill_date,
 						"billing_term": _billing_ordinal(len(doc.billing_schedule) + 1),
-						"status": "Pending",
+						"status": "Not Billed",
 					})
 				if sched.invoice_id and _billing_cell_text(sched.invoice_id) != term["invoice_no"]:
 					errors.append(_("\n\nRow {0}: contract {1} term {2} already has invoice {3}, skipped").format(
@@ -2224,8 +2224,8 @@ def upload_amc_billing(file_url, dry_run=0):
 				sched.amount = term["total"]
 				sched.invoice_id = term["invoice_no"]
 				sched.billed_date = term["invoice_date"]
-				if not sched.status or sched.status == "Pending":
-					sched.status = "Invoice Raised"
+				if not sched.status or sched.status == "Not Billed":
+					sched.status = "Billed"
 				filled += 1
 				matched.append(_("WTY Start {0} (month/year) = {1} billing date {2}, invoice {3}").format(
 					term["wty_start"], billing_terms, sched.billing_date, term["invoice_no"]))

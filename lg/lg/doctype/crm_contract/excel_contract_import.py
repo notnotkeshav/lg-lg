@@ -372,7 +372,7 @@ def _old_payments(old_list):
 	for o in old_list:
 		for t in frappe.get_all("Contract Billing Schedule", filters={"parent": o.name, "parenttype": "CRM Contract"},
 			fields=["invoice_id", "received_amount", "overdue_amount", "payment_date", "invoice_link", "status"]):
-			paid = t.status in ("Paid", "Partially Paid")
+			paid = t.status in ("Paid", "Partly Paid")
 			has_payment = paid or str(t.received_amount or "").strip() not in ("", "0", "0.0") or flt(t.overdue_amount) != 0
 			if t.invoice_id and has_payment:
 				out.setdefault(t.invoice_id.strip().lower(), t)
@@ -399,18 +399,18 @@ def _fill_schedule(doc, group, payments=None):
 			}
 			if r:
 				row.update({
-					"amount": r["total"], "status": "Invoice Raised", "invoice_id": r["invoice_no"],
+					"amount": r["total"], "status": "Billed", "invoice_id": r["invoice_no"],
 					"billed_date": r["invoice_date"], "excel_start_date": r["start"], "excel_end_date": r["end"],
 					"excel_days": r["days"], "annualised_amount": r["annual"],
 					"days_variance": r["days"] - std if abs(r["days"] - std) > DAY_TOLERANCE else 0,
 					"amount_billed": r["total"], "billing_difference": flt(r["total"] - to_pay, 2),
 				})
 			else:
-				row.update({"amount": to_pay, "status": "Pending"})
+				row.update({"amount": to_pay, "status": "Not Billed"})
 			p = (payments or {}).get((r or {}).get("invoice_no", "").lower()) if r else None
 			if p:
 				row["received_amount"], row["overdue_amount"], row["invoice_link"] = p.received_amount, p.overdue_amount, p.invoice_link
-				if p.status in ("Paid", "Partially Paid"):
+				if p.status in ("Paid", "Partly Paid"):
 					row["status"], row["payment_date"] = p.status, p.payment_date or row["payment_date"]
 				group["payments_carried"] = group.get("payments_carried", 0) + 1
 			doc.append("billing_schedule", row)
@@ -616,7 +616,7 @@ def rearrange_billing_schedule(doc):
 	to_pay = flt(flt(doc.amount) / n, 2)
 	fields = [df.fieldname for df in frappe.get_meta("Contract Billing Schedule").fields if df.fieldtype not in LAYOUT_FIELDS]
 	snap = lambda r: {f: r.get(f) for f in fields}
-	is_billed = lambda r: bool(r.get("invoice_id") or r.get("excel_start_date") or r.get("status") not in (None, "", "Pending"))
+	is_billed = lambda r: bool(r.get("invoice_id") or r.get("excel_start_date") or r.get("status") not in (None, "", "Not Billed"))
 	billed = [snap(r) for r in rows if is_billed(r)]
 	pending = [snap(r) for r in rows if not is_billed(r)]
 	placed = {}
@@ -634,7 +634,7 @@ def rearrange_billing_schedule(doc):
 				row["days_variance"] = days - std if days and abs(days - std) > DAY_TOLERANCE else 0
 				row["billing_difference"] = flt(flt(row.get("amount_billed")) - to_pay, 2)
 			else:
-				row.update({"amount": to_pay, "status": "Pending", "payment_date": str(e if post else s)})
+				row.update({"amount": to_pay, "status": "Not Billed", "payment_date": str(e if post else s)})
 			out.append(row)
 	doc.set("billing_schedule", [])
 	for i, row in enumerate(out, start=1):

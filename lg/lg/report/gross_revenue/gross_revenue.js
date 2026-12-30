@@ -36,7 +36,7 @@ frappe.query_reports["Gross Revenue"] = {
 			fieldname: "category",
 			label: __("Category"),
 			fieldtype: "Select",
-			options: ["", "Due This Month", "Overdue", "Partially Paid"],
+			options: ["", "Due This Month", "Overdue", "Partly Paid"],
 			depends_on: "eval:doc.view == 'Pending Amount'",
 		},
 		{
@@ -82,7 +82,7 @@ frappe.query_reports["Gross Revenue"] = {
 
 		switch (column.fieldname) {
 			case "category": {
-				const c = { Overdue: "red", "Partially Paid": "orange", "Due This Month": "blue" }[data.category];
+				const c = { Overdue: "red", "Partly Paid": "orange", "Due This Month": "blue" }[data.category];
 				return c ? color(c) : value;
 			}
 			case "days_overdue":

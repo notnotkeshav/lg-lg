@@ -663,7 +663,7 @@ system before you save.</li>
 </div>
 <p>For each row processed, the system creates a new <strong>Invoice</strong> record, splits it into instalment rows
 using the contract's Pay Term (each portion gets its percentage of the total and a due date offset from the billing
-date), and marks the originating billing-schedule row as "Invoice Raised", linked to the new invoice.</p>
+date), and marks the originating billing-schedule row as "Billed", linked to the new invoice.</p>
 
 <h3>Step-by-step: recording payments</h3>
 <div class="steps">
@@ -675,7 +675,7 @@ the current month</strong> and not yet fully paid (including partly-paid ones), 
 type, so you can see what will be left on that instalment.</li>
 <li><strong>Save the Uploader.</strong> For each row, the system finds the matching invoice — by its record ID or by its
 <strong>Invoice No.</strong> — applies the received amount to the matching instalment that is not yet fully paid, and
-recalculates the invoice's total paid/outstanding balance and status (Paid, or Partially Paid). A partly-paid
+recalculates the invoice's total paid/outstanding balance and status (Paid, or Partly Paid). A partly-paid
 instalment comes back on the next Payment Uploader until it is fully paid.</li>
 <li>The matching Contract Billing Schedule row is updated to reflect the same status, so the contract's payment
 history and the invoice always agree.</li>
@@ -909,11 +909,11 @@ outstanding amounts, days overdue and an ageing bucket (1–30, 31–60, 61–90
 <strong>Category</strong>:</p>
 <ul>
 <li><strong>Overdue</strong> — due date has passed and nothing has been received.</li>
-<li><strong>Partially Paid</strong> — some money has been received but a balance remains.</li>
+<li><strong>Partly Paid</strong> — some money has been received but a balance remains.</li>
 <li><strong>Due This Month</strong> — due later this month and nothing received yet.</li>
 </ul>
 <p>Instalments due in a later month with nothing received are not shown. The summary cards show Total Outstanding,
-Overdue, Partially Paid balance, Due This Month, Overdue 90+ Days, the % collected on these dues, and the number of
+Overdue, Partly Paid balance, Due This Month, Overdue 90+ Days, the % collected on these dues, and the number of
 contracts. Use <strong>Chart By</strong> to chart the outstanding amount by Ageing, Category, Customer, Region, Branch
 or Due Month.</p>
 
@@ -1026,7 +1026,7 @@ The follow-up stops as soon as the renewal deal is Won/Award or Lost.</p>
 <li><strong>Billing due this month – invoice not raised yet:</strong> billing-schedule rows dated this month that are
 still Pending, for contracts that are not Discontinued or Rejected.</li>
 <li><strong>Payments pending:</strong> invoice instalments due this month or earlier that are unpaid or only partly paid,
-marked Due This Month, Overdue or Partially Paid. These keep appearing every month until fully paid.</li>
+marked Due This Month, Overdue or Partly Paid. These keep appearing every month until fully paid.</li>
 </ul>
 
 <h3>Mandatory information missing (weekly, Monday 9:00 AM)</h3>

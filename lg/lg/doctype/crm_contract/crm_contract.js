@@ -567,7 +567,7 @@ async function generate_billing_schedule(frm) {
 
 	// never overwrite a schedule that is already being billed / paid
 	if (frm.doc.docstatus === 1) return;
-	if ((frm.doc.billing_schedule || []).some(r => (r.status && r.status !== "Pending") || r.invoice_id || r.invoice_link)) return;
+	if ((frm.doc.billing_schedule || []).some(r => (r.status && r.status !== "Not Billed") || r.invoice_id || r.invoice_link)) return;
 
 	// min days / portion from the Pay Term
 	let min_days = 0;
@@ -590,7 +590,7 @@ async function generate_billing_schedule(frm) {
 		row.payment_date = frappe.datetime.obj_to_str(pay);
 		row.amount = amount;
 		row.billing_term = term;
-		row.status = "Pending";
+		row.status = "Not Billed";
 		row.invoice_portion = portion;
 	};
 

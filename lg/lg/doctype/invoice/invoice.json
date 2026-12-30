@@ -39,11 +39,11 @@
    "label": "Posting Date"
   },
   {
-   "default": "Invoice Raised",
+   "default": "Billed",
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Invoice Raised\nPartially Paid\nPaid"
+   "options": "Billed\nPartly Paid\nPaid"
   },
   {
    "fieldname": "total_paid",

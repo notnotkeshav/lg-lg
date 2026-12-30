@@ -11,7 +11,7 @@ from lg.lg.report.duplicate_contracts import get_duplicate_contracts, get_import
 
 DUE_THIS_MONTH = "Due This Month"
 OVERDUE = "Overdue"
-PARTIALLY_PAID = "Partially Paid"
+PARTIALLY_PAID = "Partly Paid"
 CATEGORIES = (OVERDUE, PARTIALLY_PAID, DUE_THIS_MONTH)
 
 PENDING_VIEW = "Pending Amount"
@@ -151,7 +151,7 @@ def get_data(filters):
 
 	conditions = [
 		# A "Paid" row still has a balance when less than the billed amount was received
-		"""(b.status IN ('Invoice Raised', 'Partially Paid')
+		"""(b.status IN ('Billed', 'Partly Paid')
 			OR (b.status = 'Paid' AND IFNULL(b.received_amount, '') NOT IN ('', '0')))""",
 		# Junked contracts are old copies replaced by the Excel billing import
 		"IFNULL(c.custom_contract_status, '') != 'Junked'",
@@ -274,7 +274,7 @@ def get_message():
 	return _(
 		"Billed amounts not yet paid, as on the selected date. "
 		"<b>Overdue</b>: due date has passed and nothing is paid &middot; "
-		"<b>Partially Paid</b>: part is paid, the rest is pending &middot; "
+		"<b>Partly Paid</b>: part is paid, the rest is pending &middot; "
 		"<b>Due This Month</b>: due later this month."
 	)
 

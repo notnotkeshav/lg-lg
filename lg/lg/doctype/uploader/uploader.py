@@ -45,7 +45,7 @@ class Uploader(Document):
                         payment_doc.amc_end_date = end_date
                         payment_doc.posting_date = posting_date
                         payment_doc.invoice = row.invoice_id
-                        payment_doc.status = "Invoice Raised"
+                        payment_doc.status = "Billed"
                         payment_doc.pay_term = pay_term
                         payment_doc.amount_invoiced = row.amount
 
@@ -84,7 +84,7 @@ class Uploader(Document):
                                     sched.name, {
                                         "invoice_id": row.invoice_id,
                                         "billed_date": posting_date,
-                                        "status": "Invoice Raised",
+                                        "status": "Billed",
                                         "invoice_link":payment_doc.name
                                     }
                                 )
@@ -155,7 +155,7 @@ class Uploader(Document):
                             if total_received and flt(inv.amount_invoiced) == total_received:
                                 inv.status = "Paid"
                             elif total_received:
-                                inv.status = "Partially Paid"
+                                inv.status = "Partly Paid"
 
                             invoice_status = inv.status  # save for later use
                             inv.save(ignore_permissions=True)
@@ -222,7 +222,7 @@ def get_invoice_upload_data():
             if (
                 billing_date.month <= current_month
                 and billing_date.year <= current_year
-                and sched.status == "Pending"
+                and sched.status == "Not Billed"
             ):
                 data.append({
                     "contract_id": contract.name,
@@ -286,9 +286,9 @@ def get_payment_upload_data():
                     customer = contract.customer
                     bill_ship_code = contract.bill_ship_code
 
-                    # Find billing schedule row with "Invoice Raised" status
+                    # Find billing schedule row with "Billed" status
                     for sched in contract.get("billing_schedule") or []:
-                        if sched.status == "Invoice Raised":
+                        if sched.status == "Billed":
                             billing_term = sched.billing_term
                             break
 

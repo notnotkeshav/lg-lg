@@ -457,7 +457,7 @@ def set_invoice_details(term, invoices):
 	term.billed_on = None
 	term.payments = []
 	term.invoice_amount = flt(term.amount)
-	if term.status == "Pending":
+	if term.status == "Not Billed":
 		return
 
 	invoice = invoices.get(term.invoice_link) or invoices.get((term.invoice_id, term.parent))

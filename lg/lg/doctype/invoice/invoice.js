@@ -45,7 +45,7 @@ frappe.ui.form.on("Invoice Payment Term", {
         if ((frm.doc.amount_invoiced || 0) === total_paid) {
             frm.set_value("status", "Paid");
         } else {
-            frm.set_value("status", "Partially Paid");
+            frm.set_value("status", "Partly Paid");
         }
 
         frm.refresh_fields(["total_paid", "total_outstanding", "status"]);

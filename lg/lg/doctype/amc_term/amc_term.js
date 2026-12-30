@@ -74,7 +74,7 @@ async function generate_billing_schedule(frm) {
 
         row.amount = flt(total_amount);
         row.billing_term = "Full Payment";
-        row.status = "Pending";
+        row.status = "Not Billed";
         row.invoice_portion = 100;
 
         frm.refresh_field("billing_schedule");
@@ -151,7 +151,7 @@ async function generate_billing_schedule(frm) {
 
         row.amount = per_row_amount;
         row.billing_term = get_ordinal(term_counter++) + " Term";
-        row.status = "Pending";
+        row.status = "Not Billed";
         row.invoice_portion = min_invoice_portion;
     }
 
