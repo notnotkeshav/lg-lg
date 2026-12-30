@@ -279,18 +279,67 @@ class CRMContract(Document):
 		self.validate_dates()
 		self.validate_currency()
 		self.set_status()
-		self.rearrange_billing_schedule_on_date_change()
+		self.update_on_contract_change()
 		# self.set_hp_in_deal_and_expiry_date()
 
 
-	def rearrange_billing_schedule_on_date_change(self):
-		"""Start / Expiry Date edited in the CRM: reposition the billing schedule of an Excel-imported contract."""
-		if self.is_new() or not (self.has_value_changed("start_date") or self.has_value_changed("expiry_date")):
+	def update_on_contract_change(self):
+		"""
+		Keep what depends on the contract's dates, amount and billing frequency in step when they are
+		edited: Amount (the total for the period), Total USD, status and the billing schedule.
+		"""
+		before = None if self.is_new() else self.get_doc_before_save()
+		if not before:
 			return
-		from lg.lg.doctype.crm_contract.excel_contract_import import rearrange_billing_schedule
+		changed = {
+			field for field in ("start_date", "expiry_date", "amount", "payment_frequency", "billing_terms")
+			if self.has_value_changed(field)
+		}
+		if not changed:
+			return
+		from lg.lg.doctype.crm_contract.excel_contract_import import (
+			MONTHS,
+			contract_months,
+			rearrange_billing_schedule,
+		)
+
+		dates_changed = bool(changed & {"start_date", "expiry_date"})
+		scaled = False
+		# a longer or shorter period scales the amount, unless a new one was typed in the same save
+		if dates_changed and flt(before.amount) == flt(self.amount) and all(
+			(before.start_date, before.expiry_date, self.start_date, self.expiry_date)
+		):
+			old = contract_months(before.start_date, before.expiry_date)
+			new = contract_months(self.start_date, self.expiry_date)
+			if old != new and flt(self.amount):
+				self.amount = flt(flt(self.amount) * new / old, 2)
+				scaled = True
+				frappe.msgprint(_("Amount changed to {0} for {1} months").format(self.amount, new), alert=True)
+
+		if flt(before.amount) and flt(self.amount) != flt(before.amount) and flt(self.total_usd) == flt(before.total_usd):
+			self.total_usd = flt(flt(self.total_usd) * flt(self.amount) / flt(before.amount), 2)
+
+		if "expiry_date" in changed and self.expiry_date and self.custom_contract_status in ("Active", "Expired"):
+			self.custom_contract_status = "Expired" if getdate(self.expiry_date) < getdate() else "Active"
 
 		if rearrange_billing_schedule(self):
-			frappe.msgprint(_("Billing schedule repositioned for the new Start / Expiry Date"), alert=True)
+			frappe.msgprint(_("Billing schedule updated"), alert=True)
+			return
+
+		# nothing billed yet: the form lays the schedule out itself (following the Pay Term). If it has
+		# the right number of terms only the amounts follow, else (saved outside the form) lay it out here
+		months = MONTHS.get(self.payment_frequency)
+		rows = self.billing_schedule
+		if not (months and rows and self.start_date and self.expiry_date):
+			return
+		terms = max(round(contract_months(self.start_date, self.expiry_date) / months), 1)
+		if dates_changed and abs(len(rows) - terms) > 1:
+			rearrange_billing_schedule(self, unbilled_too=True)
+		elif scaled or "amount" in changed:
+			each = flt(flt(self.amount) / len(rows), 2)
+			for row in rows:
+				row.amount = each
+			rows[-1].amount = flt(flt(self.amount) - each * (len(rows) - 1), 2)
 
 	def set_hp_in_deal_and_expiry_date(self):
 		if self.from_deal and self.expiry_date:
@@ -643,7 +692,7 @@ def check_advance_payment_reminders():
 
         # Filter only unpaid rows having payment_date, sort by payment_date
         unpaid_rows = sorted(
-            [row for row in doc.billing_schedule if row.status.lower() != "Paid" and row.payment_date],
+            [row for row in doc.billing_schedule if not row.billed_in_term and row.status.lower() != "Paid" and row.payment_date],
             key=lambda x: x.payment_date
         )
 
@@ -1614,7 +1663,7 @@ def upload_billing(file_url):
 			# already filled by an earlier Excel row; rows already billed are skipped
 			sched = next(
 				(s for s in doc.billing_schedule
-					if not s.invoice_id and not s.billed_date and s.name not in used[current]),
+					if not s.invoice_id and not s.billed_date and not s.billed_in_term and s.name not in used[current]),
 				None,
 			)
 			if not sched:
@@ -2224,8 +2273,9 @@ def upload_amc_billing(file_url, dry_run=0):
 				sched.amount = term["total"]
 				sched.invoice_id = term["invoice_no"]
 				sched.billed_date = term["invoice_date"]
-				if not sched.status or sched.status == "Not Billed":
+				if not sched.status or sched.status == "Not Billed" or sched.billed_in_term:
 					sched.status = "Billed"
+					sched.billed_in_term = None
 				filled += 1
 				matched.append(_("WTY Start {0} (month/year) = {1} billing date {2}, invoice {3}").format(
 					term["wty_start"], billing_terms, sched.billing_date, term["invoice_no"]))

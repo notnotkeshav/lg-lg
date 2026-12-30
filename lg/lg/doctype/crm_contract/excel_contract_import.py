@@ -600,41 +600,61 @@ LAYOUT_FIELDS = ("Section Break", "Column Break", "HTML", "Tab Break")
 CHILD_KEEP_OUT = {"name", "idx", "parent", "parentfield", "parenttype", "creation", "modified", "modified_by", "owner", "docstatus", "doctype"}
 
 
-def rearrange_billing_schedule(doc):
-	"""The contract's Start / Expiry Date were changed in the CRM: reposition the billing schedule on the new
-	dates. Terms billed from the Excel (invoice, Excel period, amounts, payments) keep their data and move to the
-	standard period nearest their Excel start; pending terms are laid out again around them. Only schedules made by
-	the Excel import (rows with Original Start Date) are touched. Returns True when it rearranged."""
+def contract_months(start, expiry):
+	"""Length of a contract in months (at least 1)."""
+	return max(round((date_diff(getdate(expiry), getdate(start)) + 1) / 30.4375), 1)
+
+
+def rearrange_billing_schedule(doc, unbilled_too=False):
+	"""Lay the billing schedule out again on the contract's dates, amount and frequency. Billed terms keep
+	their data and move to the standard period nearest their own; unbilled terms are laid out again around
+	them. A schedule with nothing billed and not made by the Excel import is left to the form, which follows
+	the Pay Term. Returns True when it rearranged."""
 	rows = list(doc.get("billing_schedule") or [])
 	months = MONTHS.get(doc.payment_frequency)
-	if not (rows and months and doc.start_date and doc.expiry_date and any(r.get("std_start_date") for r in rows)):
+	if not (rows and months and doc.start_date and doc.expiry_date):
+		return False
+	is_billed = lambda r: bool(
+		r.get("invoice_id") or r.get("excel_start_date")
+		or (r.get("status") not in (None, "", "Not Billed") and not r.get("billed_in_term"))
+	)
+	if not (unbilled_too or any(r.get("std_start_date") or is_billed(r) for r in rows)):
 		return False
 	start, end = getdate(doc.start_date), getdate(doc.expiry_date)
-	span = (end.year * 12 + end.month) - (start.year * 12 + start.month) + (1 if end.day >= start.day - 1 else 0)
-	n = max(1, round(span / months))
+	n = max(1, round(contract_months(start, end) / months))
 	slots = [(add_months(start, k * months), add_days(add_months(start, (k + 1) * months), -1)) for k in range(n)]
 	to_pay = flt(flt(doc.amount) / n, 2)
 	fields = [df.fieldname for df in frappe.get_meta("Contract Billing Schedule").fields if df.fieldtype not in LAYOUT_FIELDS]
 	snap = lambda r: {f: r.get(f) for f in fields}
-	is_billed = lambda r: bool(r.get("invoice_id") or r.get("excel_start_date") or r.get("status") not in (None, "", "Not Billed"))
 	billed = [snap(r) for r in rows if is_billed(r)]
 	pending = [snap(r) for r in rows if not is_billed(r)]
 	placed = {}
 	for b in billed:
-		anchor = getdate(b.get("excel_start_date") or b.get("billed_date") or b.get("std_start_date") or b.get("billing_date") or start)
+		anchor = b.get("excel_start_date") or b.get("std_start_date")
+		if not anchor and b.get("billing_date"):
+			# post billing dates a term at the end of its period
+			anchor = add_months(b["billing_date"], -months) if doc.billing_terms == "Post" else b["billing_date"]
+		anchor = getdate(anchor or b.get("billed_date") or start)
 		placed.setdefault(min(range(n), key=lambda k: abs(date_diff(anchor, slots[k][0]))), []).append(b)
 	post = doc.billing_terms == "Post"
 	out = []
 	for k, (s, e) in enumerate(slots):
 		std = date_diff(e, s)
 		for row in placed.get(k) or [pending.pop(0) if pending else {f: None for f in fields}]:
+			old_billing_date = row.get("billing_date")
 			row.update({"std_start_date": s, "std_end_date": e, "std_days": std, "original_to_pay": to_pay, "billing_date": e if post else s})
 			if is_billed(row):
 				days = row.get("excel_days") or 0
 				row["days_variance"] = days - std if days and abs(days - std) > DAY_TOLERANCE else 0
-				row["billing_difference"] = flt(flt(row.get("amount_billed")) - to_pay, 2)
+				if flt(row.get("amount_billed")):
+					row["billing_difference"] = flt(flt(row["amount_billed"]) - to_pay, 2)
 			else:
-				row.update({"amount": to_pay, "status": "Not Billed", "payment_date": str(e if post else s)})
+				# keep the days the Pay Term puts between billing and payment
+				gap = 0
+				if row.get("payment_date") and old_billing_date:
+					gap = max(date_diff(row["payment_date"], old_billing_date), 0)
+				row.update({"amount": to_pay, "status": "Not Billed", "billed_in_term": None,
+					"payment_date": str(add_days(e if post else s, gap))})
 			out.append(row)
 	doc.set("billing_schedule", [])
 	for i, row in enumerate(out, start=1):
