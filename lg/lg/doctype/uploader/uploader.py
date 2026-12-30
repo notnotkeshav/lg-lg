@@ -1,4 +1,5 @@
 import frappe
+from lg.lg.contract_totals import mark_all_billed_terms
 from lg.lg.month_split import update_contract_split
 from frappe.model.document import Document
 from frappe.utils import getdate, nowdate, get_first_day, flt,add_months,today,add_days
@@ -90,6 +91,7 @@ class Uploader(Document):
                                     }
                                 )
                                 frappe.log_error(message=f"Updated Contract Billing Schedule: {sched.name} with invoice_id {row.invoice_id}", title="Uploader Log")
+                                mark_all_billed_terms([contract.name])
                                 update_contract_split(contract.name)
                                 break
 
@@ -290,7 +292,7 @@ def get_payment_upload_data():
 
                     # Find billing schedule row with "Billed" status
                     for sched in contract.get("billing_schedule") or []:
-                        if sched.status == "Billed":
+                        if sched.status in ("Billed", "Partly Billed"):
                             billing_term = sched.billing_term
                             break
 

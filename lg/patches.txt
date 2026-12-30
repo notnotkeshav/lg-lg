@@ -11,3 +11,8 @@ lg.patches.v1_0.set_contract_billing_totals
 lg.patches.v1_0.recount_contract_days_and_month_breakup
 lg.patches.v1_0.set_month_breakup_payments_and_status
 lg.patches.v1_0.set_already_billed_terms
+lg.patches.v1_0.set_term_amounts_from_schedule
+lg.patches.v1_0.set_month_breakup_billed_money
+lg.patches.v1_0.set_month_breakup_share_on_billing
+lg.patches.v1_0.set_month_breakup_actual_share
+lg.patches.v1_0.set_month_breakup_share_to_month_end

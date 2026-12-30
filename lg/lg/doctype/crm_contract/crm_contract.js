@@ -1,5 +1,6 @@
 frappe.ui.form.on("CRM Contract", {
 	refresh(frm) {
+            keep_share_columns(frm);
             set_payment_term_query(frm);
             console.log("script calling")
             frm.add_custom_button("Download Product Template", function () {
@@ -552,7 +553,7 @@ async function show_month_split(frm, cdn) {
 	const money = (value) => format_currency(value, frm.doc.currency);
 	const sum = (key) => months.reduce((total, m) => total + m[key], 0);
 	const columns = [
-		["share", __("Share")], ["not_billed", __("Of which Not Billed")], ["invoiced", __("Invoiced")],
+		["share", __("Share")], ["billing_share", __("Share on Billing")], ["actual_share", __("Actual Share")], ["billed", __("Billed")], ["not_billed", __("Not Billed")],
 		["paid", __("Paid")], ["payment_pending", __("Payment Pending")],
 	];
 	const line = (label, status, days, value) =>
@@ -667,4 +668,18 @@ async function generate_billing_schedule(frm) {
 	});
 
 	frm.refresh_field("billing_schedule");
+}
+
+// A grid layout saved with "Configure Columns" hides any column added later: always show both shares
+function keep_share_columns(frm) {
+	const saved = (frappe.get_user_settings(frm.doctype, "GridView") || {})["CRM Contract Month Split"];
+	const grid = frm.fields_dict.month_breakup?.grid;
+	if (!saved?.length || !grid) return;
+	const missing = ["billing_share", "actual_share"].filter((name) => !saved.some((c) => c.fieldname === name));
+	if (!missing.length) return;
+	const after_share = saved.findIndex((c) => c.fieldname === "share") + 1;
+	saved.splice(after_share || saved.length, 0, ...missing.map((fieldname) => ({ fieldname, columns: 1 })));
+	// the grid drops whatever does not fit in ten column units
+	if (saved.reduce((total, c) => total + cint(c.columns), 0) > 10) saved.forEach((c) => (c.columns = 1));
+	grid.reset_grid();
 }

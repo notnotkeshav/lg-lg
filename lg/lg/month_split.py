@@ -11,9 +11,9 @@ import datetime
 import json
 
 import frappe
-from frappe.utils import add_days, flt, getdate
+from frappe.utils import add_days, flt, getdate, date_diff, get_last_day
 
-from lg.lg.contract_totals import has_own_invoice
+from lg.lg.contract_totals import MARKED_BY_HAND, has_own_invoice
 from lg.lg.report.net_revenue.net_revenue import get_invoices, set_billing_periods, set_invoice_details
 
 BREAKUP = "CRM Contract Month Split"
@@ -83,7 +83,7 @@ def split_by_month(start, end, amount, billed_ranges):
 	return out
 
 
-MONEY = ("share", "billed", "not_billed", "invoiced", "paid", "payment_pending")
+MONEY = ("share", "billing_share", "actual_share", "billed", "not_billed", "invoiced", "paid", "payment_pending")
 
 
 def month_status(values):
@@ -160,10 +160,34 @@ def get_breakup(contract, rows):
 				"paid": 0.0,
 				"payment_pending": 0.0,
 			})
-	add_payments(out, rows, periods)
+	invoices = add_payments(out, rows, periods)
+	add_billing_share(out, invoices, "billing_share")
+	add_billing_share(out, invoices, "actual_share", capped=True)
+	set_billed_money(out, rows, periods)
 	for part in out:
 		part["status"] = month_status(part)
 	return out
+
+
+def set_billed_money(breakup, rows, periods):
+	"""
+	Billed is the money invoiced for the month, so a term invoiced for less than its amount is Partly Billed
+	even when the invoice covers all its days. Terms ticked "Already Billed" by hand have no invoice to read
+	and stay counted by days.
+	"""
+	by_hand = {periods[r.name][:2] for r in rows if r.billed_in_term == MARKED_BY_HAND and r.name in periods}
+	terms = {}
+	for part in breakup:
+		terms.setdefault((part["period_start"], part["period_end"]), []).append(part)
+	for key, parts in terms.items():
+		if key in by_hand:
+			continue
+		short = flt(sum(p["share"] - p["invoiced"] for p in parts), 2)
+		weights = [max(p["share"] - p["invoiced"], 0) for p in parts]
+		# differences under a rupee are rounding
+		not_billed = spread(short, weights) if short >= 1 else [0.0] * len(parts)
+		for part, rest in zip(parts, not_billed):
+			part["billed"], part["not_billed"] = part["invoiced"], rest
 
 
 def add_payments(breakup, rows, periods):
@@ -173,6 +197,7 @@ def add_payments(breakup, rows, periods):
 	"""
 	terms = [frappe._dict(r if isinstance(r, dict) else r.as_dict()) for r in rows]
 	invoices = get_invoices(terms)
+	billed = []
 	for row, term in zip(rows, terms):
 		set_invoice_details(term, invoices)
 		if not term.billed_on or row.name not in periods:
@@ -187,12 +212,58 @@ def add_payments(breakup, rows, periods):
 			weights = [p["share"] or p["days"] for p in parts]
 
 		invoiced = flt(term.invoice_amount, 2)
+		billed.append((term.billed_on, invoiced))
 		paid = flt(sum(amount for _paid_on, amount in term.payments), 2)
+		# an invoice short of the terms it covers fills them in order, so the shortfall lands on the last
+		short = sum(weights) - invoiced >= 1
 		for key, total in (("invoiced", invoiced), ("paid", paid)):
-			for part, amount in zip(parts, spread(total, weights)):
+			amounts = fill_in_order(total, parts, weights) if short else spread(total, weights)
+			for part, amount in zip(parts, amounts):
 				part[key] = flt(part[key] + amount, 2)
 	for part in breakup:
 		part["payment_pending"] = flt(part["invoiced"] - part["paid"], 2)
+	return billed
+
+
+def add_billing_share(breakup, invoices, key, capped=False):
+	"""
+	Share counted by billing: the month of a billed date takes the share earned up to that month's end (figures
+	are read by month, not by day) and not yet counted. Money invoiced beyond that is an advance: it covers the following days in their own months.
+	Uncapped this is the ideal figure, as if every invoice was for the right amount; `capped` never counts
+	more than has been invoiced. `invoices` is [(billed date, amount)].
+	"""
+	spans = []
+	for part in breakup:
+		first = max(part["month"], part["period_start"])
+		spans.append((first, add_days(first, part["days"] - 1)))
+
+	def earned(upto):
+		return sum(
+			part["share"] * min(max(date_diff(upto, first) + 1, 0), part["days"]) / part["days"]
+			for part, (first, _last) in zip(breakup, spans)
+		)
+
+	events = sorted(invoices)
+	invoiced = counted = 0.0
+	through = None  # end of the latest billed month
+	for index, (part, (first, last)) in enumerate(zip(breakup, spans)):
+		value = 0.0
+		# a date after the contract's last day is counted in the last row
+		while events and (events[0][0] <= last or index == len(breakup) - 1):
+			date, amount = events.pop(0)
+			invoiced += amount
+			through = get_last_day(date)
+			due = min(earned(through), invoiced) if capped else earned(through)
+			catch_up = max(due - counted, 0)
+			value += catch_up
+			counted += catch_up
+		# the days of this row not already counted with a billed month
+		start = add_days(first, -1)
+		own = max(earned(last) - earned(max(through, start) if through else start), 0)
+		advance = max(min(own, invoiced - counted), 0)
+		counted += advance
+		part[key] = flt(value + advance, 2)
+
 
 
 def days_within(part, ranges):
@@ -203,6 +274,21 @@ def days_within(part, ranges):
 		for offset in range(part["days"])
 		if any(start <= add_days(first, offset) <= end for start, end in ranges)
 	)
+
+
+def fill_in_order(total, parts, weights):
+	"""`total` given to each term period in turn, up to its weight, and divided by weight inside it."""
+	out, start = [], 0
+	while start < len(parts):
+		end = start + 1
+		while end < len(parts) and parts[end]["period_start"] == parts[start]["period_start"]:
+			end += 1
+		own = weights[start:end]
+		given = flt(min(total, sum(own)), 2)
+		out += spread(given, own) if sum(own) else [0.0] * len(own)
+		total = flt(total - given, 2)
+		start = end
+	return out
 
 
 def spread(total, weights):
@@ -219,7 +305,7 @@ def spread(total, weights):
 def _comparable(row):
 	return (
 		row.get("billing_term"), row.get("invoice_id") or None, str(row.get("period_start")), str(row.get("period_end")),
-		str(row.get("month")), row.get("days"), row.get("status"), *(flt(row.get(key), 2) for key in MONEY),
+		str(row.get("month")), row.get("days"), row.get("status"), *(flt(row.get(key), 2) for key in MONEY if key != "invoiced"),  # not a column, only worked with
 	)
 
 
